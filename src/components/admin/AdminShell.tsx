@@ -18,6 +18,7 @@ import {
   Sparkles,
   Tag,
   Trash2,
+  Users,
 } from "lucide-react";
 import type { AdminModule } from "@/lib/rbac";
 import { formatKzt, todayAlmatyDate, utcIsoToAlmatyParts } from "@/lib/timezone";
@@ -39,6 +40,7 @@ const OWNER_TABS: Array<{ id: AdminModule; label: string; icon: React.ComponentT
   { id: "calendar", label: "Ақылды күнтізбе", icon: CalendarDays },
   { id: "appointments", label: "Жазылулар / Записи", icon: Calendar },
   { id: "services", label: "Қызметтер / Услуги", icon: Sparkles },
+  { id: "staff", label: "Мамандар / Мастера", icon: Users },
   { id: "pricing", label: "Аймақ бағалары", icon: Tag },
   { id: "promotions", label: "Акциялар", icon: Tag },
   { id: "reviews", label: "Пікірлер", icon: MessageSquare },
@@ -75,6 +77,7 @@ export function AdminShell() {
   });
   const [holidayForm, setHolidayForm] = useState({ holidayDate: "", titleKk: "", titleRu: "" });
   const [newService, setNewService] = useState({ nameKk: "", nameRu: "", priceKzt: "7000", durationMinutes: "30", categoryId: "cat-sugaring" });
+  const [newStaff, setNewStaff] = useState({ fullName: "", roleTitleKk: "", roleTitleRu: "", experienceYears: "3" });
   const [newExpense, setNewExpense] = useState({ title: "", amountKzt: "" });
 
   const notify = (msg: string) => {
@@ -108,6 +111,7 @@ export function AdminShell() {
       calendar: ["calendar"],
       appointments: ["appointments"],
       services: ["services"],
+      staff: ["staff"],
       pricing: ["body_zones"],
       finance: ["payments", "expenses"],
       promotions: ["promotions"],
@@ -741,19 +745,89 @@ export function AdminShell() {
           </div>
         )}
 
-        {activeMod === "content" && (
-          <div className="space-y-3 rounded-2xl border border-[#E8D9CA] bg-white p-5">
-            {((resourceData.site_content as { items?: Array<{ key: string; value_kk: string; value_ru: string }> })?.items || [])
-              .filter((c) => !["demo_data_purged", "slot_interval_minutes", "prep_buffer_minutes"].includes(c.key))
-              .map((c) => (
-                <ContentRowEditor
-                  key={c.key}
-                  item={c}
-                  onSave={(valueKk, valueRu) =>
-                    postAction({ module: "content", action: "site_content.update", key: c.key, valueKk, valueRu })
-                  }
-                />
+        {activeMod === "staff" && (
+          <div className="space-y-5">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                postAction({ module: "staff", action: "staff.upsert", ...newStaff }, "Маман қосылды");
+                setNewStaff({ fullName: "", roleTitleKk: "", roleTitleRu: "", experienceYears: "3" });
+              }}
+              className="grid gap-3 rounded-2xl border border-[#E8D9CA] bg-white p-4 sm:grid-cols-4"
+            >
+              <input
+                required
+                placeholder="Аты-жөні (Мысалы: Аружан)"
+                value={newStaff.fullName}
+                onChange={(e) => setNewStaff({ ...newStaff, fullName: e.target.value })}
+                className="rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2 text-xs"
+              />
+              <input
+                required
+                placeholder="Мамандығы (ҚАЗ)"
+                value={newStaff.roleTitleKk}
+                onChange={(e) => setNewStaff({ ...newStaff, roleTitleKk: e.target.value })}
+                className="rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2 text-xs"
+              />
+              <input
+                required
+                placeholder="Должность (РУС)"
+                value={newStaff.roleTitleRu}
+                onChange={(e) => setNewStaff({ ...newStaff, roleTitleRu: e.target.value })}
+                className="rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2 text-xs"
+              />
+              <button type="submit" className="rounded-full bg-[#292522] px-4 py-2 text-xs font-semibold text-white">
+                + Маман қосу
+              </button>
+            </form>
+            <div className="grid gap-4 md:grid-cols-3">
+              {((resourceData.staff as { items?: Array<Record<string, unknown>> })?.items || []).map((sp) => (
+                <div key={String(sp.id)} className="flex flex-col justify-between rounded-2xl border border-[#E8D9CA] bg-white p-4 text-xs">
+                  <div>
+                    <p className="text-sm font-bold">{String(sp.full_name)}</p>
+                    <p className="text-[#C69C88]">{String(sp.role_title_kk)}</p>
+                    <p className="mt-2 text-[#A99B89]">
+                      Тәжірибе: {String(sp.experience_years)} жыл · {sp.is_active ? "Белсенді" : "Өшірілген"}
+                    </p>
+                  </div>
+                  {Boolean(sp.is_active) && (
+                    <button
+                      type="button"
+                      onClick={() => postAction({ module: "staff", action: "staff.deactivate", id: sp.id }, "Маман өшірілді")}
+                      className="mt-3 self-start text-rose-700 hover:underline"
+                    >
+                      Өшіру
+                    </button>
+                  )}
+                </div>
               ))}
+            </div>
+          </div>
+        )}
+
+        {activeMod === "content" && (
+          <div className="space-y-6">
+            <StudioOwnerProfileForm
+              branch={(resourceData.site_content as { branch?: Record<string, string> })?.branch}
+              ownerUser={(resourceData.site_content as { ownerUser?: { email?: string; full_name?: string } })?.ownerUser}
+              contentItems={(resourceData.site_content as { items?: Array<{ key: string; value_kk: string; value_ru: string }> })?.items || []}
+              onSave={(payload) => postAction({ module: "content", action: "studio.save_profile", ...payload }, "Студия және иесі деректері сақталды!")}
+            />
+
+            <div className="space-y-3 rounded-2xl border border-[#E8D9CA] bg-white p-5">
+              <h3 className="text-sm font-bold">Басты бет мәтіндері (ҚАЗ / РУС)</h3>
+              {((resourceData.site_content as { items?: Array<{ key: string; value_kk: string; value_ru: string }> })?.items || [])
+                .filter((c) => !["demo_data_purged", "slot_interval_minutes", "prep_buffer_minutes"].includes(c.key))
+                .map((c) => (
+                  <ContentRowEditor
+                    key={c.key}
+                    item={c}
+                    onSave={(valueKk, valueRu) =>
+                      postAction({ module: "content", action: "site_content.update", key: c.key, valueKk, valueRu })
+                    }
+                  />
+                ))}
+            </div>
           </div>
         )}
 
@@ -840,6 +914,129 @@ export function AdminShell() {
         )}
       </main>
     </div>
+  );
+}
+
+function StudioOwnerProfileForm({
+  branch,
+  ownerUser,
+  contentItems,
+  onSave,
+}: {
+  branch?: Record<string, string>;
+  ownerUser?: { email?: string; full_name?: string };
+  contentItems: Array<{ key: string; value_kk: string; value_ru: string }>;
+  onSave: (payload: Record<string, string>) => void;
+}) {
+  const getVal = (k: string, fallback = "") => contentItems.find((i) => i.key === k)?.value_kk || fallback;
+
+  const [studioName, setStudioName] = useState(branch?.name_kk || getVal("studio_name", "SÄN STUDIO"));
+  const [addressKk, setAddressKk] = useState(branch?.address_kk || getVal("contact_address"));
+  const [addressRu, setAddressRu] = useState(branch?.address_ru || "");
+  const [phone, setPhone] = useState(branch?.phone || getVal("contact_phone"));
+  const [whatsappNumber, setWhatsappNumber] = useState(branch?.whatsapp_number || getVal("contact_whatsapp"));
+  const [instagramHandle, setInstagramHandle] = useState(branch?.instagram_handle || getVal("contact_instagram"));
+  const [gis2Url, setGis2Url] = useState(getVal("contact_2gis_url", "https://2gis.kz/almaty"));
+  const [openTime, setOpenTime] = useState(branch?.open_time || "09:00");
+  const [closeTime, setCloseTime] = useState(branch?.close_time || "21:00");
+  const [ownerName, setOwnerName] = useState(ownerUser?.full_name || "");
+  const [ownerEmail, setOwnerEmail] = useState(ownerUser?.email || "");
+  const [newPassword, setNewPassword] = useState("");
+
+  useEffect(() => {
+    if (branch) {
+      setStudioName(branch.name_kk || "SÄN STUDIO");
+      setAddressKk(branch.address_kk || "");
+      setAddressRu(branch.address_ru || "");
+      setPhone(branch.phone || "");
+      setWhatsappNumber(branch.whatsapp_number || "");
+      setInstagramHandle(branch.instagram_handle || "");
+      setOpenTime(branch.open_time || "09:00");
+      setCloseTime(branch.close_time || "21:00");
+    }
+    if (ownerUser) {
+      setOwnerName(ownerUser.full_name || "");
+      setOwnerEmail(ownerUser.email || "");
+    }
+  }, [branch, ownerUser]);
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave({
+          studioName,
+          addressKk,
+          addressRu: addressRu || addressKk,
+          phone,
+          whatsappNumber,
+          instagramHandle,
+          gis2Url,
+          openTime,
+          closeTime,
+          ownerName,
+          ownerEmail,
+          newPassword,
+        });
+        setNewPassword("");
+      }}
+      className="rounded-2xl border border-[#C69C88] bg-white p-5 space-y-4"
+    >
+      <h3 className="text-sm font-bold text-[#292522]">Менің студиям және бизнес иесінің деректері</h3>
+      <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+        <div>
+          <label className="mb-1 block text-[#A99B89]">Студия атауы</label>
+          <input value={studioName} onChange={(e) => setStudioName(e.target.value)} className="w-full rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2" />
+        </div>
+        <div>
+          <label className="mb-1 block text-[#A99B89]">Телефон</label>
+          <input value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2" />
+        </div>
+        <div>
+          <label className="mb-1 block text-[#A99B89]">WhatsApp нөмірі (770...)</label>
+          <input value={whatsappNumber} onChange={(e) => setWhatsappNumber(e.target.value)} className="w-full rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2" />
+        </div>
+        <div>
+          <label className="mb-1 block text-[#A99B89]">Мекенжай (ҚАЗ)</label>
+          <input value={addressKk} onChange={(e) => setAddressKk(e.target.value)} className="w-full rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2" />
+        </div>
+        <div>
+          <label className="mb-1 block text-[#A99B89]">Адрес (РУС)</label>
+          <input value={addressRu} onChange={(e) => setAddressRu(e.target.value)} className="w-full rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2" />
+        </div>
+        <div>
+          <label className="mb-1 block text-[#A99B89]">Instagram</label>
+          <input value={instagramHandle} onChange={(e) => setInstagramHandle(e.target.value)} className="w-full rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2" />
+        </div>
+        <div>
+          <label className="mb-1 block text-[#A99B89]">2GIS сілтемесі</label>
+          <input value={gis2Url} onChange={(e) => setGis2Url(e.target.value)} className="w-full rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2" />
+        </div>
+        <div>
+          <label className="mb-1 block text-[#A99B89]">Ашылу уақыты</label>
+          <input type="time" value={openTime} onChange={(e) => setOpenTime(e.target.value)} className="w-full rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2" />
+        </div>
+        <div>
+          <label className="mb-1 block text-[#A99B89]">Жабылу уақыты</label>
+          <input type="time" value={closeTime} onChange={(e) => setCloseTime(e.target.value)} className="w-full rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2" />
+        </div>
+        <div>
+          <label className="mb-1 block text-[#A99B89]">Иесінің аты-жөні</label>
+          <input value={ownerName} onChange={(e) => setOwnerName(e.target.value)} className="w-full rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2" />
+        </div>
+        <div>
+          <label className="mb-1 block text-[#A99B89]">Иесінің Email (кіру логині)</label>
+          <input type="email" value={ownerEmail} onChange={(e) => setOwnerEmail(e.target.value)} className="w-full rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2" />
+        </div>
+        <div>
+          <label className="mb-1 block text-[#A99B89]">Жаңа құпия сөз (міндетті емес)</label>
+          <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Өзгерту үшін 6+ таңба" className="w-full rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2" />
+        </div>
+      </div>
+      <button type="submit" className="rounded-full bg-[#292522] px-6 py-2.5 text-xs font-semibold text-[#FAF7F2] hover:bg-[#C69C88] hover:text-[#292522]">
+        Барлық деректерді сақтау
+      </button>
+    </form>
   );
 }
 

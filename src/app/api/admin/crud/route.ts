@@ -119,7 +119,18 @@ export async function GET(req: NextRequest) {
     case "reviews":
       return NextResponse.json({ items: db.prepare("SELECT * FROM reviews ORDER BY created_at DESC").all() });
     case "site_content":
-      return NextResponse.json({ items: db.prepare("SELECT * FROM site_content ORDER BY key ASC").all() });
+      return NextResponse.json({
+        items: db.prepare("SELECT * FROM site_content ORDER BY key ASC").all(),
+        branch: db.prepare("SELECT * FROM branches WHERE is_active = 1 LIMIT 1").get(),
+        ownerUser: db
+          .prepare(
+            `SELECT u.id, u.email, p.full_name
+             FROM users u
+             LEFT JOIN profiles p ON p.user_id = u.id
+             WHERE u.id = ?`
+          )
+          .get(session.userId),
+      });
     case "integrations":
       return NextResponse.json({
         items: (["whatsapp", "telegram", "google_calendar", "google_sheets", "ga4", "meta_pixel"] as const).map((p) =>
@@ -420,6 +431,86 @@ export async function POST(req: NextRequest) {
            VALUES (?, ?, ?, ?, datetime('now'))
            ON CONFLICT(key) DO UPDATE SET value_kk = excluded.value_kk, value_ru = excluded.value_ru, updated_by = excluded.updated_by, updated_at = datetime('now')`
         ).run(String(body.key), String(body.valueKk || ""), String(body.valueRu || ""), session.userId);
+        return NextResponse.json({ ok: true });
+      }
+
+      case "studio.save_profile": {
+        const branch = db.prepare("SELECT id FROM branches LIMIT 1").get() as { id: string } | undefined;
+        const studioName = sanitizeText(String(body.studioName || "SÄN STUDIO"));
+        const addressKk = sanitizeText(String(body.addressKk || ""));
+        const addressRu = sanitizeText(String(body.addressRu || body.addressKk || ""));
+        const phone = sanitizeText(String(body.phone || ""));
+        const whatsapp = String(body.whatsappNumber || "").replace(/\D/g, "");
+        const instagram = sanitizeText(String(body.instagramHandle || ""));
+        const gis2Url = String(body.gis2Url || "").trim();
+        const openTime = String(body.openTime || "09:00");
+        const closeTime = String(body.closeTime || "21:00");
+        const workingHoursText = `${openTime} – ${closeTime}`;
+
+        runInTransaction((tx) => {
+          if (branch) {
+            tx.prepare(
+              `UPDATE branches
+               SET name_kk = ?, name_ru = ?, address_kk = ?, address_ru = ?, phone = ?, whatsapp_number = ?, instagram_handle = ?, open_time = ?, close_time = ?, is_demo = 0
+               WHERE id = ?`
+            ).run(studioName, studioName, addressKk, addressRu, phone, whatsapp, instagram, openTime, closeTime, branch.id);
+          } else {
+            tx.prepare(
+              `INSERT INTO branches (id, name_kk, name_ru, city, address_kk, address_ru, phone, whatsapp_number, instagram_handle, open_time, close_time, is_active, is_demo)
+               VALUES ('br-main', ?, ?, 'Almaty', ?, ?, ?, ?, ?, ?, ?, 1, 0)`
+            ).run(studioName, studioName, addressKk, addressRu, phone, whatsapp, instagram, openTime, closeTime);
+          }
+
+          const contentUpdates: Array<[string, string, string]> = [
+            ["studio_name", studioName, studioName],
+            ["contact_address", addressKk, addressRu],
+            ["contact_phone", phone, phone],
+            ["contact_whatsapp", whatsapp, whatsapp],
+            ["contact_instagram", instagram, instagram],
+            ["contact_2gis_url", gis2Url, gis2Url],
+            ["working_hours", `Күн сайын ${workingHoursText}`, `Ежедневно ${workingHoursText}`],
+          ];
+
+          for (const [k, kk, ru] of contentUpdates) {
+            tx.prepare(
+              `INSERT INTO site_content (key, value_kk, value_ru, updated_by, updated_at)
+               VALUES (?, ?, ?, ?, datetime('now'))
+               ON CONFLICT(key) DO UPDATE SET value_kk = excluded.value_kk, value_ru = excluded.value_ru, updated_by = excluded.updated_by, updated_at = datetime('now')`
+            ).run(k, kk, ru, session.userId);
+          }
+
+          if (body.ownerName) {
+            tx.prepare("UPDATE profiles SET full_name = ?, updated_at = datetime('now') WHERE user_id = ?").run(
+              sanitizeText(String(body.ownerName)),
+              session.userId
+            );
+          }
+          if (body.ownerEmail) {
+            tx.prepare("UPDATE users SET email = ?, updated_at = datetime('now') WHERE id = ?").run(
+              String(body.ownerEmail).trim().toLowerCase(),
+              session.userId
+            );
+          }
+          if (body.newPassword && String(body.newPassword).length >= 6) {
+            tx.prepare("UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?").run(
+              hashPassword(String(body.newPassword)),
+              session.userId
+            );
+          }
+        });
+
+        writeAuditLog({
+          actorId: session.userId,
+          actorRole: session.role,
+          action: "studio.profile_updated",
+          entityType: "branch",
+          diff: { studioName, phone, addressKk },
+        });
+        return NextResponse.json({ ok: true });
+      }
+
+      case "staff.deactivate": {
+        db.prepare("UPDATE staff SET is_active = 0 WHERE id = ?").run(String(body.id));
         return NextResponse.json({ ok: true });
       }
 
