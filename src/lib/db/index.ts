@@ -467,7 +467,7 @@ function initSchema(db: DatabaseSync): void {
 
     CREATE TABLE IF NOT EXISTS integrations (
       id TEXT PRIMARY KEY,
-      provider TEXT UNIQUE NOT NULL CHECK (provider IN ('whatsapp', 'telegram', 'rocketchat', 'openai', 'ga4', 'meta_pixel')),
+      provider TEXT UNIQUE NOT NULL CHECK (provider IN ('whatsapp', 'telegram', 'google_calendar', 'google_sheets', 'ga4', 'meta_pixel')),
       is_enabled INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'not_configured' CHECK (status IN ('not_configured', 'configured', 'error')),
       config_json TEXT NOT NULL DEFAULT '{}',
@@ -515,6 +515,26 @@ function initSchema(db: DatabaseSync): void {
       expires_at TEXT NOT NULL,
       consumed INTEGER NOT NULL DEFAULT 0,
       attempts INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Smart Calendar: Holidays & Manual/Personal Blocked Slots
+    CREATE TABLE IF NOT EXISTS holidays (
+      id TEXT PRIMARY KEY,
+      holiday_date TEXT UNIQUE NOT NULL,
+      title_kk TEXT NOT NULL,
+      title_ru TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS blocked_slots (
+      id TEXT PRIMARY KEY,
+      staff_id TEXT NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+      block_date TEXT NOT NULL,
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL,
+      block_type TEXT NOT NULL DEFAULT 'manual_block' CHECK (block_type IN ('manual_block', 'personal', 'maintenance')),
+      reason TEXT DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 

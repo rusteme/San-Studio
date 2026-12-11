@@ -1,9 +1,13 @@
 # Changelog
 
-## v1.0.0 — Initial Commercial Platform Build
-- **Repository Audit & Initialization**: Initialized clean Git repository (`backup/initial-starter` branch preserved) after confirming empty starting directory.
-- **Visual Assets**: Generated 3 bespoke luxury editorial images (`studio-reception.jpg`, `sugaring-treatment.jpg`, `silk-botanical-care.jpg`) and staged 4 curated treatment/accent visuals (`waxing-treatment.jpg`, `laser-treatment.jpg`, `hero-smooth-skin.jpg`, `feather-accent.png`).
-- **Database & Migrations**: Built 32-table SQLite runtime (`node:sqlite` with `WAL`, `FOREIGN KEY`, and `BEGIN IMMEDIATE` transactions) plus PostgreSQL/Supabase migrations (`0001_schema.sql`, `0002_rls.sql`, `0003_seed_demo.sql`).
-- **Core Booking & Portal**: Implemented `Asia/Almaty` slot engine, double-booking prevention, 7-step booking wizard, interactive front/back SVG body map, price calculator, gift certificates, and phone-OTP Client Portal.
-- **Admin Dashboard, CRM & Automation**: Implemented all 21 RBAC-protected modules, Kanban CRM + RocketChat adapter, ManyChat-style Automation Builder with idempotent job queue, Finance reporting + CSV/Excel `.xls` export, and Audit Logs.
-- **Security, AI & SEO**: Implemented HMAC session cookies, scrypt password hashing, rate limiting, webhook HMAC verification, consent-gated GA4/Meta Pixel, bilingual SEO (`/services/[slug]`, `sitemap.xml`, `robots.txt`, JSON-LD), and OpenAI consultant with safe catalog fallback.
+## v2.0.0 — Quiet Luxury Landing & Smart Booking Refactor
+- **Backup**: Preserved `backup/v1-full-platform` Git branch prior to refactoring.
+- **Streamlined Architecture**: Removed Client Portal (`/portal`), Client OTP auth, AI Chatbot widget, ManyChat Automation Builder, and complex CRM Kanban/RocketChat modules.
+- **WebP Optimization**: Converted all studio and procedure images in `public/images/` to optimized `.webp` assets using `sharp`.
+- **Smart Calculator (`POST /api/calculate`)**: Added server-side price/duration recalculation and automatic cheaper-package recommendations.
+- **Smart Calendar & Busy-Slot Alternatives (`/api/availability`)**: Added configurable 15/30 min intervals, cabinet preparation buffer time, `holidays` and `blocked_slots` tables, 5 visible calendar slot statuses without exposing other clients' PII, and nearest free slot/date/specialist suggestions.
+- **Smart Booking Confirmation**: Added automatic specialist-step hiding when <=1 specialist applies and full 8-field confirmation card (booking number, services, date, start/end time, total KZT, address, status).
+- **Owner Console (`/owner`)**: Focused owner dashboard with Smart Calendar controls and owner-only Google Calendar & Google Sheets configuration notice.
+
+## v1.0.0 — Initial Platform Build
+- Preserved on `backup/v1-full-platform` and `backup/initial-starter`.

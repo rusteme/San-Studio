@@ -3,6 +3,7 @@ import {
   almatyLocalToUtcIso,
   minutesToTime,
   timeToMinutes,
+  todayAlmatyDate,
   utcIsoToAlmatyParts,
 } from "./timezone";
 import { normalizePhone, sanitizeText } from "./security";
@@ -18,6 +19,16 @@ export class BookingError extends Error {
   }
 }
 
+export type SlotStatus = "free" | "busy" | "break" | "day_off" | "ended" | "past";
+
+export interface SmartSlot {
+  time: string;
+  endTime: string;
+  startAt: string;
+  endAt: string;
+  status: SlotStatus;
+}
+
 export interface SlotOption {
   time: string;
   startAt: string;
@@ -26,18 +37,69 @@ export interface SlotOption {
 
 export interface StaffDayConstraints {
   isWorking: boolean;
+  dayStatus: "working" | "day_off" | "holiday";
+  holidayTitleKk?: string;
+  holidayTitleRu?: string;
   workStartMin: number;
   workEndMin: number;
+  intervalMinutes: 15 | 30;
+  prepBufferMinutes: number;
   breaks: Array<{ startMin: number; endMin: number }>;
+  manualBlocks: Array<{ startMin: number; endMin: number }>;
   busy: Array<{ startMs: number; endMs: number }>;
+}
+
+export function getStudioSchedulingSettings(): { intervalMinutes: 15 | 30; prepBufferMinutes: number } {
+  const db = getDb();
+  const intervalRow = db.prepare("SELECT value_kk FROM site_content WHERE key = 'slot_interval_minutes'").get() as
+    | { value_kk: string }
+    | undefined;
+  const bufferRow = db.prepare("SELECT value_kk FROM site_content WHERE key = 'prep_buffer_minutes'").get() as
+    | { value_kk: string }
+    | undefined;
+
+  const intervalMinutes = intervalRow?.value_kk === "15" ? 15 : 30;
+  const prepBufferMinutes = Math.max(0, Math.min(60, Number(bufferRow?.value_kk || "10") || 0));
+  return { intervalMinutes, prepBufferMinutes };
 }
 
 export function getStaffDayConstraints(staffId: string, dateStr: string, excludeAppointmentId?: string): StaffDayConstraints {
   const db = getDb();
+  const { intervalMinutes, prepBufferMinutes } = getStudioSchedulingSettings();
+
+  // Check holidays first
+  const holiday = db
+    .prepare("SELECT title_kk, title_ru FROM holidays WHERE holiday_date = ? AND is_active = 1 LIMIT 1")
+    .get(dateStr) as { title_kk: string; title_ru: string } | undefined;
+
+  if (holiday) {
+    return {
+      isWorking: false,
+      dayStatus: "holiday",
+      holidayTitleKk: holiday.title_kk,
+      holidayTitleRu: holiday.title_ru,
+      workStartMin: 0,
+      workEndMin: 0,
+      intervalMinutes,
+      prepBufferMinutes,
+      breaks: [],
+      manualBlocks: [],
+      busy: [],
+    };
+  }
+
   const sampleUtc = almatyLocalToUtcIso(dateStr, "12:00");
   const { dayOfWeek } = utcIsoToAlmatyParts(sampleUtc);
 
-  // Specific date schedule overrides recurring day_of_week
+  const staffRow = db
+    .prepare(
+      `SELECT st.id, b.open_time, b.close_time
+       FROM staff st
+       JOIN branches b ON b.id = st.branch_id
+       WHERE st.id = ?`
+    )
+    .get(staffId) as { id: string; open_time: string; close_time: string } | undefined;
+
   const specificSchedule = db
     .prepare("SELECT * FROM staff_schedules WHERE staff_id = ? AND specific_date = ? LIMIT 1")
     .get(staffId, dateStr) as
@@ -52,8 +114,23 @@ export function getStaffDayConstraints(staffId: string, dateStr: string, exclude
 
   const sched = specificSchedule || weeklySchedule;
   if (!sched || sched.is_working === 0 || sched.is_day_off === 1) {
-    return { isWorking: false, workStartMin: 0, workEndMin: 0, breaks: [], busy: [] };
+    return {
+      isWorking: false,
+      dayStatus: "day_off",
+      workStartMin: 0,
+      workEndMin: 0,
+      intervalMinutes,
+      prepBufferMinutes,
+      breaks: [],
+      manualBlocks: [],
+      busy: [],
+    };
   }
+
+  const branchOpenMin = staffRow?.open_time ? timeToMinutes(staffRow.open_time) : 0;
+  const branchCloseMin = staffRow?.close_time ? timeToMinutes(staffRow.close_time) : 24 * 60;
+  const workStartMin = Math.max(branchOpenMin, timeToMinutes(sched.start_time));
+  const workEndMin = Math.min(branchCloseMin, timeToMinutes(sched.end_time));
 
   const breakRows = db
     .prepare(
@@ -62,6 +139,10 @@ export function getStaffDayConstraints(staffId: string, dateStr: string, exclude
          AND (specific_date = ? OR (specific_date IS NULL AND (day_of_week = ? OR day_of_week IS NULL)))`
     )
     .all(staffId, dateStr, dayOfWeek) as Array<{ start_time: string; end_time: string }>;
+
+  const manualBlockRows = db
+    .prepare("SELECT start_time, end_time FROM blocked_slots WHERE staff_id = ? AND block_date = ?")
+    .all(staffId, dateStr) as Array<{ start_time: string; end_time: string }>;
 
   const dayStartIso = almatyLocalToUtcIso(dateStr, "00:00");
   const dayEndIso = almatyLocalToUtcIso(dateStr, "23:59");
@@ -77,19 +158,129 @@ export function getStaffDayConstraints(staffId: string, dateStr: string, exclude
     .all(staffId, dayEndIso, dayStartIso) as Array<{ id: string; start_at: string; end_at: string }>;
 
   return {
-    isWorking: true,
-    workStartMin: timeToMinutes(sched.start_time),
-    workEndMin: timeToMinutes(sched.end_time),
+    isWorking: workEndMin > workStartMin,
+    dayStatus: "working",
+    workStartMin,
+    workEndMin,
+    intervalMinutes,
+    prepBufferMinutes,
     breaks: breakRows.map((b) => ({
       startMin: timeToMinutes(b.start_time),
       endMin: timeToMinutes(b.end_time),
+    })),
+    manualBlocks: manualBlockRows.map((m) => ({
+      startMin: timeToMinutes(m.start_time),
+      endMin: timeToMinutes(m.end_time),
     })),
     busy: aptRows
       .filter((a) => a.id !== excludeAppointmentId)
       .map((a) => ({
         startMs: new Date(a.start_at).getTime(),
-        endMs: new Date(a.end_at).getTime(),
+        // Add cabinet preparation buffer after each existing appointment
+        endMs: new Date(a.end_at).getTime() + prepBufferMinutes * 60 * 1000,
       })),
+  };
+}
+
+export function getSmartDayCalendar(params: {
+  staffId: string;
+  date: string;
+  durationMinutes: number;
+  excludeAppointmentId?: string;
+}): {
+  dayStatus: "working" | "day_off" | "holiday";
+  holidayTitleKk?: string;
+  holidayTitleRu?: string;
+  intervalMinutes: 15 | 30;
+  prepBufferMinutes: number;
+  allSlots: SmartSlot[];
+  freeSlots: SlotOption[];
+} {
+  const { staffId, date, durationMinutes, excludeAppointmentId } = params;
+  const db = getDb();
+  const { intervalMinutes, prepBufferMinutes } = getStudioSchedulingSettings();
+
+  const staff = db.prepare("SELECT id, is_active FROM staff WHERE id = ?").get(staffId) as
+    | { id: string; is_active: number }
+    | undefined;
+  if (!staff || staff.is_active !== 1) {
+    return {
+      dayStatus: "day_off",
+      intervalMinutes,
+      prepBufferMinutes,
+      allSlots: [],
+      freeSlots: [],
+    };
+  }
+
+  const constraints = getStaffDayConstraints(staffId, date, excludeAppointmentId);
+  if (!constraints.isWorking) {
+    return {
+      dayStatus: constraints.dayStatus,
+      holidayTitleKk: constraints.holidayTitleKk,
+      holidayTitleRu: constraints.holidayTitleRu,
+      intervalMinutes: constraints.intervalMinutes,
+      prepBufferMinutes: constraints.prepBufferMinutes,
+      allSlots: [],
+      freeSlots: [],
+    };
+  }
+
+  const nowMs = Date.now();
+  const allSlots: SmartSlot[] = [];
+  const freeSlots: SlotOption[] = [];
+
+  for (
+    let startMin = constraints.workStartMin;
+    startMin < constraints.workEndMin;
+    startMin += constraints.intervalMinutes
+  ) {
+    const serviceEndMin = startMin + durationMinutes;
+    const occupiedEndMin = serviceEndMin + constraints.prepBufferMinutes;
+    const timeStr = minutesToTime(startMin);
+    const endTimeStr = minutesToTime(serviceEndMin);
+    const startAt = almatyLocalToUtcIso(date, timeStr);
+    const startMs = new Date(startAt).getTime();
+    const serviceEndMs = startMs + durationMinutes * 60 * 1000;
+    const occupiedEndMs = startMs + (durationMinutes + constraints.prepBufferMinutes) * 60 * 1000;
+
+    let status: SlotStatus = "free";
+
+    if (serviceEndMin > constraints.workEndMin) {
+      status = "ended";
+    } else if (startMs < nowMs + 15 * 60 * 1000) {
+      status = "past";
+    } else if (constraints.breaks.some((b) => startMin < b.endMin && serviceEndMin > b.startMin)) {
+      status = "break";
+    } else if (constraints.manualBlocks.some((m) => startMin < m.endMin && occupiedEndMin > m.startMin)) {
+      status = "busy";
+    } else if (constraints.busy.some((b) => startMs < b.endMs && occupiedEndMs > b.startMs)) {
+      status = "busy";
+    }
+
+    allSlots.push({
+      time: timeStr,
+      endTime: endTimeStr,
+      startAt,
+      endAt: new Date(serviceEndMs).toISOString(),
+      status,
+    });
+
+    if (status === "free") {
+      freeSlots.push({
+        time: timeStr,
+        startAt,
+        endAt: new Date(serviceEndMs).toISOString(),
+      });
+    }
+  }
+
+  return {
+    dayStatus: constraints.dayStatus,
+    intervalMinutes: constraints.intervalMinutes,
+    prepBufferMinutes: constraints.prepBufferMinutes,
+    allSlots,
+    freeSlots,
   };
 }
 
@@ -100,56 +291,250 @@ export function getAvailableSlots(params: {
   stepMinutes?: number;
   excludeAppointmentId?: string;
 }): SlotOption[] {
-  const { staffId, date, durationMinutes, stepMinutes = 30, excludeAppointmentId } = params;
+  return getSmartDayCalendar(params).freeSlots;
+}
+
+function addDays(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+export function getBusySlotAlternatives(params: {
+  staffId: string;
+  date: string;
+  durationMinutes: number;
+  preferredTime?: string;
+}) {
+  const { staffId, date, durationMinutes, preferredTime } = params;
   const db = getDb();
 
-  const staff = db.prepare("SELECT id, is_active FROM staff WHERE id = ?").get(staffId) as
-    | { id: string; is_active: number }
-    | undefined;
-  if (!staff || staff.is_active !== 1) return [];
+  const current = getSmartDayCalendar({ staffId, date, durationMinutes });
+  let sameDayNearest = current.freeSlots;
 
-  const constraints = getStaffDayConstraints(staffId, date, excludeAppointmentId);
-  if (!constraints.isWorking) return [];
-
-  const nowMs = Date.now();
-  const slots: SlotOption[] = [];
-
-  for (let startMin = constraints.workStartMin; startMin + durationMinutes <= constraints.workEndMin; startMin += stepMinutes) {
-    const endMin = startMin + durationMinutes;
-
-    // Check breaks overlap
-    const hitsBreak = constraints.breaks.some((b) => startMin < b.endMin && endMin > b.startMin);
-    if (hitsBreak) continue;
-
-    const timeStr = minutesToTime(startMin);
-    const startAt = almatyLocalToUtcIso(date, timeStr);
-    const startMs = new Date(startAt).getTime();
-    const endMs = startMs + durationMinutes * 60 * 1000;
-
-    // Skip past slots for today (allow 15 min buffer)
-    if (startMs < nowMs + 15 * 60 * 1000) continue;
-
-    // Check existing appointments overlap
-    const hitsAppointment = constraints.busy.some((b) => startMs < b.endMs && endMs > b.startMs);
-    if (hitsAppointment) continue;
-
-    slots.push({
-      time: timeStr,
-      startAt,
-      endAt: new Date(endMs).toISOString(),
-    });
+  if (preferredTime && /^\d{2}:\d{2}$/.test(preferredTime)) {
+    const targetMin = timeToMinutes(preferredTime);
+    sameDayNearest = [...current.freeSlots]
+      .sort((a, b) => Math.abs(timeToMinutes(a.time) - targetMin) - Math.abs(timeToMinutes(b.time) - targetMin))
+      .slice(0, 4);
+  } else {
+    sameDayNearest = current.freeSlots.slice(0, 4);
   }
 
-  return slots;
+  // Next available days (up to 3 dates within next 10 days)
+  const nextAvailableDays: Array<{ date: string; times: string[] }> = [];
+  const baseDate = date < todayAlmatyDate() ? todayAlmatyDate() : date;
+  for (let offset = 1; offset <= 10 && nextAvailableDays.length < 3; offset++) {
+    const d = addDays(baseDate, offset);
+    const daySlots = getSmartDayCalendar({ staffId, date: d, durationMinutes }).freeSlots;
+    if (daySlots.length > 0) {
+      nextAvailableDays.push({ date: d, times: daySlots.slice(0, 4).map((s) => s.time) });
+    }
+  }
+
+  // Other specialists available on the same date
+  const otherStaffRows = db
+    .prepare("SELECT id, full_name FROM staff WHERE is_active = 1 AND id != ?")
+    .all(staffId) as Array<{ id: string; full_name: string }>;
+
+  const otherSpecialists: Array<{ staffId: string; staffName: string; times: string[] }> = [];
+  for (const sp of otherStaffRows) {
+    const slots = getSmartDayCalendar({ staffId: sp.id, date, durationMinutes }).freeSlots;
+    if (slots.length > 0) {
+      otherSpecialists.push({
+        staffId: sp.id,
+        staffName: sp.full_name,
+        times: slots.slice(0, 4).map((s) => s.time),
+      });
+    }
+  }
+
+  return {
+    sameDayNearest: sameDayNearest.map((s) => s.time),
+    nextAvailableDays,
+    otherSpecialists,
+  };
+}
+
+export interface CalculationResult {
+  items: Array<{
+    id: string;
+    labelKk: string;
+    labelRu: string;
+    priceKzt: number;
+    durationMinutes: number;
+  }>;
+  subtotalKzt: number;
+  discountKzt: number;
+  totalKzt: number;
+  totalDurationMinutes: number;
+  suggestedPackage: {
+    id: string;
+    nameKk: string;
+    nameRu: string;
+    packagePriceKzt: number;
+    savingsKzt: number;
+    durationMinutes: number;
+    zoneCodes: string[];
+    method: string;
+  } | null;
+}
+
+export function calculateServicesAndSuggestPackage(params: {
+  serviceId?: string;
+  zoneIds?: string[];
+  method?: "sugaring" | "wax" | "laser" | "skincare";
+  promoCode?: string;
+}): CalculationResult {
+  const db = getDb();
+  const zoneIds = Array.from(new Set(params.zoneIds || []));
+  let method = params.method || "sugaring";
+
+  const items: CalculationResult["items"] = [];
+  let subtotalKzt = 0;
+  let totalDurationMinutes = 0;
+
+  if (params.serviceId) {
+    const srv = db
+      .prepare(
+        `SELECT s.*, c.slug as category_slug
+         FROM services s
+         JOIN service_categories c ON c.id = s.category_id
+         WHERE s.id = ? AND s.is_active = 1`
+      )
+      .get(params.serviceId) as
+      | {
+          id: string;
+          category_slug: "sugaring" | "wax" | "laser" | "skincare";
+          name_kk: string;
+          name_ru: string;
+          price_kzt: number;
+          promo_price_kzt: number | null;
+          duration_minutes: number;
+        }
+      | undefined;
+
+    if (srv) {
+      method = srv.category_slug;
+      if (zoneIds.length === 0) {
+        const price = srv.promo_price_kzt ?? srv.price_kzt;
+        subtotalKzt = price;
+        totalDurationMinutes = srv.duration_minutes;
+        items.push({
+          id: srv.id,
+          labelKk: srv.name_kk,
+          labelRu: srv.name_ru,
+          priceKzt: price,
+          durationMinutes: srv.duration_minutes,
+        });
+      }
+    }
+  }
+
+  const selectedZoneCodes: string[] = [];
+  if (zoneIds.length > 0) {
+    const priceCol =
+      method === "laser"
+        ? "laser_price_kzt"
+        : method === "wax"
+          ? "wax_price_kzt"
+          : method === "skincare"
+            ? "skincare_price_kzt"
+            : "sugaring_price_kzt";
+
+    for (const zId of zoneIds) {
+      const zone = db
+        .prepare(`SELECT id, code, name_kk, name_ru, duration_minutes, ${priceCol} as zone_price FROM body_zones WHERE id = ? AND is_active = 1`)
+        .get(zId) as
+        | { id: string; code: string; name_kk: string; name_ru: string; duration_minutes: number; zone_price: number }
+        | undefined;
+      if (zone) {
+        selectedZoneCodes.push(zone.code);
+        subtotalKzt += zone.zone_price;
+        totalDurationMinutes += zone.duration_minutes;
+        items.push({
+          id: zone.id,
+          labelKk: zone.name_kk,
+          labelRu: zone.name_ru,
+          priceKzt: zone.zone_price,
+          durationMinutes: zone.duration_minutes,
+        });
+      }
+    }
+  }
+
+  let discountKzt = items.length >= 3 ? Math.round(subtotalKzt * 0.1) : 0;
+
+  if (params.promoCode && params.promoCode.trim().length > 0) {
+    const promo = db
+      .prepare("SELECT * FROM promotions WHERE code = ? AND is_active = 1")
+      .get(params.promoCode.trim().toUpperCase()) as
+      | { discount_type: "percent" | "fixed"; discount_value: number; min_order_kzt: number }
+      | undefined;
+    if (promo && subtotalKzt >= promo.min_order_kzt) {
+      const pDisc =
+        promo.discount_type === "percent"
+          ? Math.round(((subtotalKzt - discountKzt) * promo.discount_value) / 100)
+          : promo.discount_value;
+      discountKzt += Math.min(pDisc, subtotalKzt - discountKzt);
+    }
+  }
+
+  const totalKzt = Math.max(0, subtotalKzt - discountKzt);
+
+  // Suggest cheaper ready-made package if one covers selected zones or gives better value
+  let suggestedPackage: CalculationResult["suggestedPackage"] = null;
+  if (selectedZoneCodes.length >= 2) {
+    const packages = db
+      .prepare("SELECT * FROM packages WHERE method = ? AND is_active = 1")
+      .all(method) as Array<{
+      id: string;
+      name_kk: string;
+      name_ru: string;
+      zone_codes_json: string;
+      method: string;
+      package_price_kzt: number;
+      duration_minutes: number;
+    }>;
+
+    for (const pkg of packages) {
+      const pkgZones = JSON.parse(pkg.zone_codes_json || "[]") as string[];
+      const coversAllSelected = selectedZoneCodes.every((code) => pkgZones.includes(code));
+      if (coversAllSelected && pkg.package_price_kzt < totalKzt) {
+        const savings = totalKzt - pkg.package_price_kzt;
+        if (!suggestedPackage || savings > suggestedPackage.savingsKzt) {
+          suggestedPackage = {
+            id: pkg.id,
+            nameKk: pkg.name_kk,
+            nameRu: pkg.name_ru,
+            packagePriceKzt: pkg.package_price_kzt,
+            savingsKzt: savings,
+            durationMinutes: pkg.duration_minutes,
+            zoneCodes: pkgZones,
+            method: pkg.method,
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    items,
+    subtotalKzt,
+    discountKzt,
+    totalKzt,
+    totalDurationMinutes,
+    suggestedPackage,
+  };
 }
 
 export interface CreateBookingInput {
   branchId?: string;
   serviceId: string;
   zoneIds?: string[];
+  packageId?: string;
   staffId: string;
-  date: string; // YYYY-MM-DD in Asia/Almaty
-  time: string; // HH:mm in Asia/Almaty
+  date: string;
+  time: string;
   customerName: string;
   customerPhone: string;
   customerEmail?: string;
@@ -170,12 +555,17 @@ export interface BookingResult {
   appointmentId: string;
   bookingCode: string;
   customerId: string;
+  servicesLabel: string;
+  date: string;
+  startTime: string;
+  endTime: string;
   startAt: string;
   endAt: string;
   subtotalKzt: number;
   discountKzt: number;
   bonusUsedKzt: number;
   totalKzt: number;
+  studioAddress: string;
   status: string;
 }
 
@@ -195,10 +585,9 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
   }
 
   return runInTransaction((db) => {
-    // 1. Validate service & category
     const service = db
       .prepare(
-        `SELECT s.*, c.slug as category_slug
+        `SELECT s.*, c.slug as category_slug, c.name_kk as category_name_kk, c.name_ru as category_name_ru
          FROM services s
          JOIN service_categories c ON c.id = s.category_id
          WHERE s.id = ? AND s.is_active = 1`
@@ -207,6 +596,8 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
       | {
           id: string;
           category_slug: string;
+          category_name_kk: string;
+          category_name_ru: string;
           name_kk: string;
           name_ru: string;
           price_kzt: number;
@@ -219,7 +610,6 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
       throw new BookingError("Қызмет табылмады / Услуга не найдена", 404, "SERVICE_NOT_FOUND");
     }
 
-    // 2. Validate staff & branch
     const staff = db
       .prepare("SELECT id, branch_id, full_name, is_active FROM staff WHERE id = ? AND is_active = 1")
       .get(input.staffId) as { id: string; branch_id: string; full_name: string; is_active: number } | undefined;
@@ -229,8 +619,10 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
     }
 
     const branchId = input.branchId || staff.branch_id;
+    const branch = db.prepare("SELECT address_kk, address_ru FROM branches WHERE id = ?").get(branchId) as
+      | { address_kk: string; address_ru: string }
+      | undefined;
 
-    // 3. Calculate price & duration from DB (service + optional zones)
     const zoneIds = Array.from(new Set(input.zoneIds || []));
     let subtotalKzt = 0;
     let totalDuration = 0;
@@ -243,7 +635,25 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
       durationMinutes: number;
     }> = [];
 
-    if (zoneIds.length > 0) {
+    if (input.packageId) {
+      const pkg = db.prepare("SELECT * FROM packages WHERE id = ? AND is_active = 1").get(input.packageId) as
+        | { id: string; name_kk: string; name_ru: string; package_price_kzt: number; duration_minutes: number }
+        | undefined;
+      if (pkg) {
+        subtotalKzt = pkg.package_price_kzt;
+        totalDuration = pkg.duration_minutes;
+        items.push({
+          serviceId: service.id,
+          zoneId: null,
+          labelKk: pkg.name_kk,
+          labelRu: pkg.name_ru,
+          priceKzt: pkg.package_price_kzt,
+          durationMinutes: pkg.duration_minutes,
+        });
+      }
+    }
+
+    if (items.length === 0 && zoneIds.length > 0) {
       const priceCol =
         service.category_slug === "laser"
           ? "laser_price_kzt"
@@ -263,8 +673,8 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
           items.push({
             serviceId: service.id,
             zoneId: zone.id,
-            labelKk: `${service.name_kk} · ${zone.name_kk}`,
-            labelRu: `${service.name_ru} · ${zone.name_ru}`,
+            labelKk: `${service.category_name_kk} · ${zone.name_kk}`,
+            labelRu: `${service.category_name_ru} · ${zone.name_ru}`,
             priceKzt: zone.zone_price,
             durationMinutes: zone.duration_minutes,
           });
@@ -286,19 +696,12 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
       });
     }
 
-    // Multi-zone automatic combo discount (10% for 3+ zones)
-    let discountKzt = 0;
-    if (items.length >= 3) {
-      discountKzt += Math.round(subtotalKzt * 0.1);
-    }
+    let discountKzt = !input.packageId && items.length >= 3 ? Math.round(subtotalKzt * 0.1) : 0;
 
-    // 4. Validate Promo Code if provided
     let appliedPromoCode: string | null = null;
     if (input.promoCode && input.promoCode.trim().length > 0) {
       const code = input.promoCode.trim().toUpperCase();
-      const promo = db
-        .prepare("SELECT * FROM promotions WHERE code = ? AND is_active = 1")
-        .get(code) as
+      const promo = db.prepare("SELECT * FROM promotions WHERE code = ? AND is_active = 1").get(code) as
         | {
             id: string;
             code: string;
@@ -311,9 +714,7 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
           }
         | undefined;
 
-      if (!promo) {
-        throw new BookingError("Промокод жарамсыз / Промокод недействителен", 400, "INVALID_PROMO");
-      }
+      if (!promo) throw new BookingError("Промокод жарамсыз / Промокод недействителен", 400, "INVALID_PROMO");
       if (promo.valid_until && new Date(promo.valid_until).getTime() < Date.now()) {
         throw new BookingError("Промокод мерзімі өткен / Срок промокода истек", 400, "EXPIRED_PROMO");
       }
@@ -334,28 +735,34 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
       db.prepare("UPDATE promotions SET used_count = used_count + 1 WHERE id = ?").run(promo.id);
     }
 
-    // 5. Verify slot availability INSIDE exclusive transaction (Double Booking Prevention!)
     const startAt = almatyLocalToUtcIso(input.date, input.time);
     const startMs = new Date(startAt).getTime();
+    if (startMs < Date.now() + 5 * 60 * 1000) {
+      throw new BookingError("Өтіп кеткен уақытқа жазылу мүмкін емес / Нельзя записаться на прошедшее время", 400, "PAST_SLOT");
+    }
     const endMs = startMs + totalDuration * 60 * 1000;
     const endAt = new Date(endMs).toISOString();
 
     const constraints = getStaffDayConstraints(staff.id, input.date);
     if (!constraints.isWorking) {
-      throw new BookingError("Бұл күні маман демалыста / В этот день у специалиста выходной", 409, "STAFF_DAY_OFF");
+      const errCode = constraints.dayStatus === "holiday" ? "HOLIDAY_CLOSED" : "STAFF_DAY_OFF";
+      throw new BookingError("Бұл күні маман демалыста / Выходной или праздничный день", 409, errCode);
     }
 
     const startMin = timeToMinutes(input.time);
     const endMin = startMin + totalDuration;
+    const occupiedEndMin = endMin + constraints.prepBufferMinutes;
     if (startMin < constraints.workStartMin || endMin > constraints.workEndMin) {
       throw new BookingError("Таңдалған уақыт жұмыс кестесінен тыс / Время вне рабочего графика", 409, "OUTSIDE_SCHEDULE");
     }
-
-    const hitsBreak = constraints.breaks.some((b) => startMin < b.endMin && endMin > b.startMin);
-    if (hitsBreak) {
+    if (constraints.breaks.some((b) => startMin < b.endMin && endMin > b.startMin)) {
       throw new BookingError("Таңдалған уақыт маман үзілісіне сәйкес келеді / Пересечение с перерывом", 409, "STAFF_BREAK");
     }
+    if (constraints.manualBlocks.some((m) => startMin < m.endMin && occupiedEndMin > m.startMin)) {
+      throw new BookingError("Бұл уақыт студиямен жабылған / Время заблокировано студией", 409, "SLOT_BLOCKED");
+    }
 
+    const occupiedEndIso = new Date(endMs + constraints.prepBufferMinutes * 60 * 1000).toISOString();
     const conflict = db
       .prepare(
         `SELECT id FROM appointments
@@ -365,17 +772,16 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
            AND end_at > ?
          LIMIT 1`
       )
-      .get(staff.id, endAt, startAt) as { id: string } | undefined;
+      .get(staff.id, occupiedEndIso, startAt) as { id: string } | undefined;
 
     if (conflict) {
       throw new BookingError(
-        "Кешіріңіз, бұл уақыт бос емес. Басқа уақытты таңдаңыз / Выбранное время уже занято",
+        "Кешіріңіз, бұл уақыт бос емес. Балама уақытты таңдаңыз / Выбранное время уже занято",
         409,
         "DOUBLE_BOOKING_CONFLICT"
       );
     }
 
-    // 6. Upsert customer
     let customer = db
       .prepare("SELECT id, user_id, loyalty_points FROM customers WHERE phone = ?")
       .get(normalizedPhone) as { id: string; user_id: string | null; loyalty_points: number } | undefined;
@@ -398,7 +804,6 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
       db.prepare("UPDATE customers SET full_name = ?, updated_at = datetime('now') WHERE id = ?").run(cleanName, customer.id);
     }
 
-    // 7. Optional loyalty bonus deduction
     let bonusUsedKzt = 0;
     const requestedBonus = Math.max(0, Math.floor(input.useBonusPoints || 0));
     if (requestedBonus > 0 && customer.loyalty_points > 0) {
@@ -411,13 +816,11 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
 
     const totalKzt = Math.max(0, subtotalKzt - discountKzt - bonusUsedKzt);
 
-    // 8. Record consent
     db.prepare(
       `INSERT INTO consent_records (id, customer_id, phone, consent_type, granted, policy_version)
        VALUES (?, ?, ?, 'booking_terms', 1, '2026.1')`
     ).run(newId(), customer.id, normalizedPhone);
 
-    // 9. Insert Appointment & Items
     const appointmentId = newId();
     const bookingCode = `SAN-${Math.floor(100000 + Math.random() * 899999)}`;
 
@@ -462,22 +865,6 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
       ).run(newId(), appointmentId, item.serviceId, item.zoneId, item.labelKk, item.labelRu, item.priceKzt, item.durationMinutes);
     }
 
-    // 10. Create/Update CRM Lead
-    const existingLead = db
-      .prepare("SELECT id FROM crm_leads WHERE phone = ? ORDER BY created_at DESC LIMIT 1")
-      .get(normalizedPhone) as { id: string } | undefined;
-    if (existingLead) {
-      db.prepare(
-        `UPDATE crm_leads SET stage = 'booking_confirmed', estimated_value_kzt = ?, updated_at = datetime('now') WHERE id = ?`
-      ).run(totalKzt, existingLead.id);
-    } else {
-      db.prepare(
-        `INSERT INTO crm_leads (id, customer_id, full_name, phone, stage, source, estimated_value_kzt, is_demo)
-         VALUES (?, ?, ?, ?, 'booking_confirmed', ?, ?, 0)`
-      ).run(newId(), customer.id, cleanName, normalizedPhone, input.source || "web", totalKzt);
-    }
-
-    // 11. Audit Log
     writeAuditLog({
       actorId: customer.user_id,
       actorRole: "customer",
@@ -488,16 +875,26 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
       ip: input.ip,
     });
 
+    const endParts = utcIsoToAlmatyParts(endAt);
+    const servicesLabel = items.map((i) => (input.locale === "ru" ? i.labelRu : i.labelKk)).join(", ");
+    const studioAddress =
+      (input.locale === "ru" ? branch?.address_ru : branch?.address_kk) || "Алматы қ., Достық даңғылы, 108";
+
     return {
       appointmentId,
       bookingCode,
       customerId: customer.id,
+      servicesLabel,
+      date: input.date,
+      startTime: input.time,
+      endTime: endParts.time,
       startAt,
       endAt,
       subtotalKzt,
       discountKzt,
       bonusUsedKzt,
       totalKzt,
+      studioAddress,
       status: "pending",
     };
   });
@@ -512,17 +909,8 @@ export function rescheduleAppointmentTransactional(params: {
   customerId?: string;
 }): { startAt: string; endAt: string } {
   return runInTransaction((db) => {
-    const apt = db
-      .prepare("SELECT * FROM appointments WHERE id = ?")
-      .get(params.appointmentId) as
-      | {
-          id: string;
-          customer_id: string;
-          staff_id: string;
-          start_at: string;
-          end_at: string;
-          status: string;
-        }
+    const apt = db.prepare("SELECT * FROM appointments WHERE id = ?").get(params.appointmentId) as
+      | { id: string; customer_id: string; staff_id: string; start_at: string; end_at: string; status: string }
       | undefined;
 
     if (!apt) throw new BookingError("Жазылу табылмады / Запись не найдена", 404, "NOT_FOUND");
@@ -530,19 +918,16 @@ export function rescheduleAppointmentTransactional(params: {
       throw new BookingError("Рұқсат жоқ / Нет доступа", 403, "FORBIDDEN");
     }
     if (["cancelled", "completed"].includes(apt.status)) {
-      throw new BookingError("Бұл жазылуды ауыстыру мүмкін емес / Невозможно перенести", 400, "INVALID_STATE");
+      throw new BookingError("Бұл жазылуды ауыстыру мүмкін емес", 400, "INVALID_STATE");
     }
 
-    const durationMs = new Date(apt.end_at).getTime() - new Date(apt.start_at).getTime();
-    const durationMin = Math.max(15, Math.round(durationMs / 60000));
-
+    const durationMin = Math.max(15, Math.round((new Date(apt.end_at).getTime() - new Date(apt.start_at).getTime()) / 60000));
     const startAt = almatyLocalToUtcIso(params.date, params.time);
     const endAt = new Date(new Date(startAt).getTime() + durationMin * 60000).toISOString();
 
     const constraints = getStaffDayConstraints(apt.staff_id, params.date, apt.id);
-    if (!constraints.isWorking) {
-      throw new BookingError("Бұл күні маман демалыста", 409, "STAFF_DAY_OFF");
-    }
+    if (!constraints.isWorking) throw new BookingError("Бұл күні маман демалыста", 409, "STAFF_DAY_OFF");
+
     const startMin = timeToMinutes(params.time);
     const endMin = startMin + durationMin;
     if (startMin < constraints.workStartMin || endMin > constraints.workEndMin) {
@@ -559,14 +944,13 @@ export function rescheduleAppointmentTransactional(params: {
            AND start_at < ? AND end_at > ? LIMIT 1`
       )
       .get(apt.staff_id, apt.id, endAt, startAt) as { id: string } | undefined;
+    if (conflict) throw new BookingError("Таңдалған уақыт бос емес", 409, "DOUBLE_BOOKING_CONFLICT");
 
-    if (conflict) {
-      throw new BookingError("Таңдалған уақыт бос емес", 409, "DOUBLE_BOOKING_CONFLICT");
-    }
-
-    db.prepare(
-      `UPDATE appointments SET start_at = ?, end_at = ?, status = 'rescheduled', updated_at = datetime('now') WHERE id = ?`
-    ).run(startAt, endAt, apt.id);
+    db.prepare(`UPDATE appointments SET start_at = ?, end_at = ?, status = 'rescheduled', updated_at = datetime('now') WHERE id = ?`).run(
+      startAt,
+      endAt,
+      apt.id
+    );
 
     writeAuditLog({
       actorId: params.actorId,
@@ -589,16 +973,8 @@ export function updateAppointmentStatusTransactional(params: {
   customerId?: string;
 }): void {
   runInTransaction((db) => {
-    const apt = db
-      .prepare("SELECT * FROM appointments WHERE id = ?")
-      .get(params.appointmentId) as
-      | {
-          id: string;
-          booking_code: string;
-          customer_id: string;
-          total_kzt: number;
-          status: string;
-        }
+    const apt = db.prepare("SELECT * FROM appointments WHERE id = ?").get(params.appointmentId) as
+      | { id: string; booking_code: string; customer_id: string; total_kzt: number; status: string }
       | undefined;
 
     if (!apt) throw new BookingError("Жазылу табылмады", 404, "NOT_FOUND");
@@ -608,7 +984,6 @@ export function updateAppointmentStatusTransactional(params: {
 
     db.prepare("UPDATE appointments SET status = ?, updated_at = datetime('now') WHERE id = ?").run(params.status, apt.id);
 
-    // Award 5% cashback points on completion (idempotent check)
     if (params.status === "completed") {
       const existingBonus = db
         .prepare("SELECT id FROM loyalty_transactions WHERE appointment_id = ? AND delta_points > 0 LIMIT 1")

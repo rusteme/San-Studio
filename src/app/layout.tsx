@@ -35,7 +35,7 @@ export const metadata: Metadata = {
     siteName: "SÄN STUDIO",
     title: "SÄN STUDIO · Жібектей мінсіз тері эстетикасы",
     description: "Шугаринг, балауыз депиляциясы және сапфирлі диодты лазер 808 нм. Онлайн жазылу және интерактивті дене картасы.",
-    images: ["/images/studio-reception.jpg"],
+    images: ["/images/studio-reception.webp"],
   },
   robots: {
     index: true,

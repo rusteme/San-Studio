@@ -1,26 +1,24 @@
-# Testing Report — SÄN STUDIO Platform
+# Testing Report — SÄN STUDIO Landing & Smart Booking System
 
 **Date**: 2026-12-11 (`Asia/Almaty`)  
-**Environment**: Windows, Node.js v26.13.1, Next.js 15.5.29, `node:sqlite` (WAL + Foreign Keys)
+**Environment**: Windows, Node.js v26.13.1, Next.js 15.5.29, `node:sqlite`
 
-## 1. Automated TypeScript & Unit/Integration Test Suite
+## 1. Automated TypeScript & Test Suite
 Executed via `npm run typecheck` (`tsc --noEmit`) and `npm test` (`tsx --test tests/platform.test.ts`):
 - **Typecheck**: Passed with 0 errors.
-- **8/8 Automated Tests Passed**:
-  1. `Full client booking flow & double-booking prevention` — Verified live slot availability, promotional pricing calculation, transactional booking creation, `409 DOUBLE_BOOKING_CONFLICT` rejection on concurrent overlap, and removal of booked slot from `/api/availability` (**PASS**).
-  2. `Specialist day off enforcement` — Verified Sunday off-day returns 0 slots and rejects direct booking with `STAFF_DAY_OFF` (**PASS**).
-  3. `Service price update affects new bookings without mutating historical bookings` — Verified updated catalog prices apply to new bookings while preserving historical booking totals (**PASS**).
-  4. `Reschedule, Cancel, and Loyalty Cashback Idempotency` — Verified appointment rescheduling, cancellation, and idempotent 5% loyalty cashback award on `completed` (**PASS**).
-  5. `Membership remaining balance deduction` — Verified session balance decrement and status transitions (**PASS**).
-  6. `RBAC Permissions across all 4 staff roles + customer` — Verified `owner`, `administrator`, `specialist`, `accountant`, and `customer` read/write boundaries (**PASS**).
-  7. `Unconfigured integrations report Not Configured honestly` — Verified `telegram`, `whatsapp`, `openai`, and `rocketchat` report `not_configured` when API keys are omitted (**PASS**).
-  8. `Automation Idempotency Queue & Webhook HMAC Signature Verification` — Verified duplicate `idempotency_key` rejection and HMAC-SHA256 webhook verification (**PASS**).
+- **5/5 Automated Tests Passed**:
+  1. `Full guest booking flow (no account) & double-booking prevention` (**PASS**)
+  2. `Smart Calendar: 15-min interval, manual blocked slots, holidays & alternatives` (**PASS**)
+  3. `Server Price Calculator & Cheaper Package Recommendation` (**PASS**)
+  4. `Specialist day off enforcement` (**PASS**)
+  5. `Reschedule, Cancel & RBAC + Honest Unconfigured Integrations` (**PASS**)
 
-## 2. Production Build Verification
-- Executed `npm run build`: Passed cleanly (`exit code 0`), compiling all 13 static/dynamic App Router routes including `/`, `/portal`, `/admin`, `/services/[slug]`, `/sitemap.xml`, `/robots.txt`, and all API endpoints.
+## 2. Production Build
+- `npm run build` exited with code `0`, compiling `/`, `/owner`, `/admin`, `/services/[slug]`, `/sitemap.xml`, `/robots.txt`, and all API endpoints (`/api/availability`, `/api/bookings`, `/api/calculate`, `/api/catalog`, `/api/consent`, `/api/gift-certificates`, `/api/admin/*`).
 
 ## 3. Live Browser E2E Verification (`http://localhost:3000`)
-- Verified home page `/` on desktop (`1440x900`) and mobile (`390x844` with zero horizontal overflow and visible bottom navigation bar).
-- Verified `ҚАЗ / РУС` language switching, Front/Back Interactive SVG Body Map (`18 000 ₸` subtotal, `−1 800 ₸` 10% combo discount, `16 200 ₸` final, `70 мин`), and full 7-step online booking creation (`SAN-502839` for `Аружан Бек`).
-- Verified AI Consultant catalog fallback response (`Not Configured` status when `OPENAI_API_KEY` is absent).
-- Verified `/admin` sign-in (`owner@sanstudio.kz`), live KPI update (`3` bookings / `1 pending`), Appointments table displaying `SAN-502839`, 7-stage CRM Kanban, ManyChat-style Automation Builder, and Integrations `Not Configured` badges.
+- Verified clean landing page without Client Portal, CRM, or AI Chatbot clutter, with 21 WebP images loading cleanly (`0` console errors, `0` failed image requests) and `2GIS` contact link.
+- Verified Calculator (`16 200 ₸`, `70 мин`, `−10%`) + Cheaper Package Recommendation (`Silk Trio · Шугаринг (3 аймақ)`, `14 700 ₸`, saving `1 500 ₸`).
+- Verified Smart Calendar day-off/specialist alternatives, `Бос` / `Үзіліс` slot statuses, and guest booking confirmation screen (`SAN-214608`, `10:00 – 11:10`, `16 200 ₸`).
+- Verified mobile `390x844` responsiveness with zero horizontal overflow.
+- Verified `/owner` login, Smart Calendar `15 / 30` min interval & buffer & manual block & holidays controls, and owner-only `Google Calendar & Sheets` (`Not Configured`) status panel.

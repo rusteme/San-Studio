@@ -1,16 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ensureBootstrapped } from "@/lib/db/seed";
-import { BookingError, createBookingTransactional } from "@/lib/booking-engine";
+import { BookingError, createBookingTransactional, getBusySlotAlternatives } from "@/lib/booking-engine";
 import { checkRateLimit } from "@/lib/security";
 import { getDb } from "@/lib/db";
 import { buildWaMeUrl, sendTelegramAdminAlert } from "@/lib/integrations/service";
-import { enqueueWorkflowJobs, processAutomationQueue } from "@/lib/automation/engine";
 
 const bookingSchema = z.object({
   branchId: z.string().optional(),
   serviceId: z.string().min(1),
   zoneIds: z.array(z.string()).optional(),
+  packageId: z.string().optional(),
   staffId: z.string().min(1),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   time: z.string().regex(/^\d{2}:\d{2}$/),
@@ -19,7 +19,6 @@ const bookingSchema = z.object({
   customerEmail: z.string().email().optional().or(z.literal("")),
   locale: z.enum(["kk", "ru"]).default("kk"),
   promoCode: z.string().max(40).optional(),
-  useBonusPoints: z.number().int().min(0).optional(),
   comment: z.string().max(500).optional(),
   consentAccepted: z.boolean(),
   marketingConsent: z.boolean().optional(),
@@ -40,12 +39,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  let parsedData: z.infer<typeof bookingSchema> | null = null;
   try {
     const body = await req.json();
     const parsed = bookingSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: "Validation error", details: parsed.error.flatten() }, { status: 400 });
     }
+    parsedData = parsed.data;
 
     const result = createBookingTransactional({
       ...parsed.data,
@@ -58,35 +59,28 @@ export async function POST(req: NextRequest) {
       | undefined;
     const waText =
       parsed.data.locale === "ru"
-        ? `Здравствуйте! Подтвердите, пожалуйста, запись ${result.bookingCode} на ${parsed.data.date} в ${parsed.data.time}.`
-        : `Сәлеметсіз бе! ${result.bookingCode} жазылуымды (${parsed.data.date}, ${parsed.data.time}) растауыңызды сұраймын.`;
+        ? `Здравствуйте! Подтвердите, пожалуйста, запись ${result.bookingCode} на ${result.date} в ${result.startTime}–${result.endTime}.`
+        : `Сәлеметсіз бе! ${result.bookingCode} жазылуымды (${result.date}, ${result.startTime}–${result.endTime}) растауыңызды сұраймын.`;
     const waUrl = buildWaMeUrl(branch?.whatsapp_number || "77000000000", waText);
 
-    // Enqueue automation workflows + notify admin via Telegram (if configured)
-    enqueueWorkflowJobs(
-      "appointment.created",
-      {
-        appointmentId: result.appointmentId,
-        customerId: result.customerId,
-        name: parsed.data.customerName,
-        phone: parsed.data.customerPhone,
-        code: result.bookingCode,
-        time: `${parsed.data.date} ${parsed.data.time}`,
-        total: result.totalKzt,
-        notify_whatsapp: true,
-      },
-      result.appointmentId
-    );
-    await processAutomationQueue(5);
     await sendTelegramAdminAlert(
       "✨ Жаңа жазылу / Новая запись",
-      `Код: <b>${result.bookingCode}</b>\nКлиент: ${parsed.data.customerName} (${parsed.data.customerPhone})\nКүні/Уақыты: ${parsed.data.date} ${parsed.data.time} (Asia/Almaty)\nСома: ${result.totalKzt} ₸`
+      `Код: <b>${result.bookingCode}</b>\nКлиент: ${parsed.data.customerName} (${parsed.data.customerPhone})\nКүні/Уақыты: ${result.date} ${result.startTime}–${result.endTime} (Asia/Almaty)\nСома: ${result.totalKzt} ₸`
     );
 
     return NextResponse.json({ ...result, waUrl }, { status: 201 });
   } catch (err) {
     if (err instanceof BookingError) {
-      return NextResponse.json({ error: err.message, code: err.code }, { status: err.status });
+      const alternatives =
+        err.status === 409 && parsedData
+          ? getBusySlotAlternatives({
+              staffId: parsedData.staffId,
+              date: parsedData.date,
+              durationMinutes: 30,
+              preferredTime: parsedData.time,
+            })
+          : undefined;
+      return NextResponse.json({ error: err.message, code: err.code, alternatives }, { status: err.status });
     }
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

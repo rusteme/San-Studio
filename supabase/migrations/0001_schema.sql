@@ -486,6 +486,25 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS holidays (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  holiday_date DATE UNIQUE NOT NULL,
+  title_kk TEXT NOT NULL,
+  title_ru TEXT NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS blocked_slots (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  staff_id UUID NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+  block_date DATE NOT NULL,
+  start_time TIME NOT NULL,
+  end_time TIME NOT NULL,
+  block_type TEXT NOT NULL DEFAULT 'manual_block' CHECK (block_type IN ('manual_block', 'personal', 'maintenance')),
+  reason TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Performance Indexes
 CREATE INDEX IF NOT EXISTS idx_appointments_staff_start ON appointments (staff_id, start_at);
 CREATE INDEX IF NOT EXISTS idx_appointments_customer ON appointments (customer_id, start_at DESC);

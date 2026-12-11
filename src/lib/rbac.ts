@@ -14,16 +14,10 @@ export type AdminModule =
   | "services"
   | "pricing"
   | "packages"
-  | "memberships"
-  | "loyalty"
   | "finance"
-  | "inventory"
   | "promotions"
-  | "gift_certificates"
   | "reviews"
   | "content"
-  | "crm"
-  | "automation"
   | "integrations"
   | "settings"
   | "audit_logs";
@@ -38,16 +32,10 @@ const ROLE_MODULES: Record<AppRole, AdminModule[]> = {
     "services",
     "pricing",
     "packages",
-    "memberships",
-    "loyalty",
     "finance",
-    "inventory",
     "promotions",
-    "gift_certificates",
     "reviews",
     "content",
-    "crm",
-    "automation",
     "integrations",
     "settings",
     "audit_logs",
@@ -61,18 +49,12 @@ const ROLE_MODULES: Record<AppRole, AdminModule[]> = {
     "services",
     "pricing",
     "packages",
-    "memberships",
-    "loyalty",
-    "inventory",
     "promotions",
-    "gift_certificates",
     "reviews",
     "content",
-    "crm",
-    "automation",
   ],
-  specialist: ["dashboard", "calendar", "appointments", "customers", "services", "reviews"],
-  accountant: ["dashboard", "appointments", "finance", "inventory", "gift_certificates", "audit_logs"],
+  specialist: ["dashboard", "calendar", "appointments", "services", "reviews"],
+  accountant: ["dashboard", "appointments", "finance", "audit_logs"],
   customer: [],
 };
 
@@ -86,18 +68,12 @@ const WRITE_MODULES: Record<AppRole, AdminModule[]> = {
     "services",
     "pricing",
     "packages",
-    "memberships",
-    "loyalty",
-    "inventory",
     "promotions",
-    "gift_certificates",
     "reviews",
     "content",
-    "crm",
-    "automation",
   ],
-  specialist: ["appointments"],
-  accountant: ["finance", "inventory"],
+  specialist: ["appointments", "calendar"],
+  accountant: ["finance"],
   customer: [],
 };
 
@@ -121,24 +97,9 @@ export async function getAdminSessionFromCookies(): Promise<SessionPayload | nul
   return session;
 }
 
-export async function getClientSessionFromCookies(): Promise<SessionPayload | null> {
-  const store = await cookies();
-  const token = store.get(CLIENT_COOKIE_NAME)?.value;
-  const session = verifySessionToken(token);
-  if (!session || session.role !== "customer") return null;
-  return session;
-}
-
 export function getAdminSessionFromRequest(req: NextRequest): SessionPayload | null {
   const token = req.cookies.get(ADMIN_COOKIE_NAME)?.value;
   const session = verifySessionToken(token);
   if (!session || session.role === "customer") return null;
-  return session;
-}
-
-export function getClientSessionFromRequest(req: NextRequest): SessionPayload | null {
-  const token = req.cookies.get(CLIENT_COOKIE_NAME)?.value;
-  const session = verifySessionToken(token);
-  if (!session || session.role !== "customer") return null;
   return session;
 }

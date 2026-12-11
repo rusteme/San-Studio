@@ -42,7 +42,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     openGraph: {
       title: `${srv.name_kk} · SÄN STUDIO`,
       description: srv.description_ru,
-      images: srv.image_url ? [srv.image_url] : ["/images/studio-reception.jpg"],
+      images: srv.image_url ? [srv.image_url] : ["/images/studio-reception.webp"],
     },
   };
 }
@@ -72,7 +72,7 @@ export default async function ServiceDetailPage({ params }: { params: Promise<{ 
 
         <div className="mt-6 overflow-hidden rounded-[2rem] border border-[#E8D9CA] bg-white shadow-sm">
           <img
-            src={srv.image_url || "/images/sugaring-treatment.jpg"}
+            src={srv.image_url || "/images/sugaring-treatment.webp"}
             alt={srv.name_kk}
             className="h-64 w-full object-cover sm:h-80"
           />

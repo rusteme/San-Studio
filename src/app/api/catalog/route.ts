@@ -15,7 +15,6 @@ export async function GET() {
   const bodyZones = db.prepare("SELECT * FROM body_zones WHERE is_active = 1 ORDER BY sort_order ASC").all();
   const staff = db.prepare("SELECT * FROM staff WHERE is_active = 1 ORDER BY full_name ASC").all();
   const packages = db.prepare("SELECT * FROM packages WHERE is_active = 1").all();
-  const memberships = db.prepare("SELECT * FROM memberships WHERE is_active = 1").all();
   const promotions = db.prepare("SELECT * FROM promotions WHERE is_active = 1").all();
   const reviews = db
     .prepare("SELECT id, service_id, author_name, rating, comment, admin_reply, created_at FROM reviews WHERE status = 'approved' ORDER BY created_at DESC LIMIT 20")
@@ -33,7 +32,6 @@ export async function GET() {
 
   const ga4 = getIntegrationState("ga4");
   const metaPixel = getIntegrationState("meta_pixel");
-  const openai = getIntegrationState("openai");
 
   return NextResponse.json({
     branches,
@@ -42,7 +40,6 @@ export async function GET() {
     bodyZones,
     staff,
     packages,
-    memberships,
     promotions,
     reviews,
     siteContent,
@@ -50,6 +47,5 @@ export async function GET() {
       ga4MeasurementId: ga4.status === "configured" ? ga4.config.measurementId : null,
       metaPixelId: metaPixel.status === "configured" ? metaPixel.config.pixelId : null,
     },
-    aiConfigured: openai.status === "configured",
   });
 }

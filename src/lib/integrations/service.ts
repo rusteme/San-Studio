@@ -1,7 +1,12 @@
 import { getDb, newId } from "../db";
-import { verifyWebhookSignature } from "../security";
 
-export type IntegrationProvider = "whatsapp" | "telegram" | "rocketchat" | "openai" | "ga4" | "meta_pixel";
+export type IntegrationProvider =
+  | "whatsapp"
+  | "telegram"
+  | "google_calendar"
+  | "google_sheets"
+  | "ga4"
+  | "meta_pixel";
 
 export interface IntegrationState {
   provider: IntegrationProvider;
@@ -25,7 +30,6 @@ export function getIntegrationState(provider: IntegrationProvider): IntegrationS
     config = {};
   }
 
-  // Merge env overrides safely
   if (provider === "telegram") {
     const token = config.botToken || process.env.TELEGRAM_BOT_TOKEN || "";
     const chatId = config.adminChatId || process.env.TELEGRAM_ADMIN_CHAT_ID || "";
@@ -50,31 +54,33 @@ export function getIntegrationState(provider: IntegrationProvider): IntegrationS
     };
   }
 
-  if (provider === "rocketchat") {
-    const url = config.baseUrl || process.env.ROCKETCHAT_URL || "";
-    const token = config.authToken || process.env.ROCKETCHAT_AUTH_TOKEN || "";
-    const userId = config.userId || process.env.ROCKETCHAT_USER_ID || "";
-    const configured = Boolean(url && token && userId);
+  if (provider === "google_calendar") {
+    const calRow = db.prepare("SELECT value_kk FROM site_content WHERE key = 'google_calendar_id'").get() as
+      | { value_kk: string }
+      | undefined;
+    const calId = calRow?.value_kk || process.env.GOOGLE_CALENDAR_ID || "";
+    const hasServiceAccount = Boolean(process.env.GOOGLE_CLIENT_EMAIL && process.env.GOOGLE_PRIVATE_KEY);
+    const configured = Boolean(calId && hasServiceAccount);
     return {
       provider,
-      isEnabled: Boolean(row?.is_enabled) || configured,
+      isEnabled: configured,
       status: configured ? "configured" : "not_configured",
-      config: {
-        baseUrl: url,
-        defaultChannel: config.defaultChannel || process.env.ROCKETCHAT_DEFAULT_CHANNEL || "#crm-leads",
-        hasToken: token ? "true" : "false",
-      },
+      config: { calendarId: calId, ownerSetupOnly: "true" },
     };
   }
 
-  if (provider === "openai") {
-    const key = config.apiKey || process.env.OPENAI_API_KEY || "";
-    const configured = Boolean(key);
+  if (provider === "google_sheets") {
+    const sheetRow = db.prepare("SELECT value_kk FROM site_content WHERE key = 'google_sheet_id'").get() as
+      | { value_kk: string }
+      | undefined;
+    const sheetId = sheetRow?.value_kk || process.env.GOOGLE_SHEET_ID || "";
+    const hasServiceAccount = Boolean(process.env.GOOGLE_CLIENT_EMAIL && process.env.GOOGLE_PRIVATE_KEY);
+    const configured = Boolean(sheetId && hasServiceAccount);
     return {
       provider,
-      isEnabled: Boolean(row?.is_enabled) || configured,
+      isEnabled: configured,
       status: configured ? "configured" : "not_configured",
-      config: { model: config.model || process.env.OPENAI_MODEL || "gpt-4o-mini", hasKey: key ? "true" : "false" },
+      config: { sheetId, ownerSetupOnly: "true" },
     };
   }
 
@@ -105,7 +111,7 @@ export function buildWaMeUrl(whatsappNumber: string, text: string): string {
 function logNotification(params: {
   recipientType: "customer" | "admin" | "staff";
   recipientRef: string;
-  channel: "whatsapp" | "telegram" | "rocketchat" | "sms" | "in_app";
+  channel: "whatsapp" | "telegram" | "sms" | "in_app";
   subject: string;
   body: string;
   status: "pending" | "sent" | "failed" | "not_configured";
@@ -268,85 +274,4 @@ export async function sendWhatsAppBusinessMessage(toPhone: string, text: string)
     });
     return { sent: false, status: "failed" };
   }
-}
-
-export interface RocketChatCrmAdapter {
-  isConfigured(): boolean;
-  pushLeadUpdate(payload: {
-    leadId: string;
-    fullName: string;
-    phone: string;
-    stage: string;
-    estimatedValueKzt: number;
-  }): Promise<{ ok: boolean; status: string; message: string }>;
-  verifyIncomingWebhook(rawBody: string, signatureHeader: string | null): boolean;
-}
-
-export function createRocketChatAdapter(): RocketChatCrmAdapter {
-  const db = getDb();
-  const row = db.prepare("SELECT config_json FROM integrations WHERE provider = 'rocketchat'").get() as
-    | { config_json: string }
-    | undefined;
-  const cfg = row?.config_json ? JSON.parse(row.config_json) : {};
-  const baseUrl = (cfg.baseUrl || process.env.ROCKETCHAT_URL || "").replace(/\/+$/, "");
-  const userId = cfg.userId || process.env.ROCKETCHAT_USER_ID || "";
-  const authToken = cfg.authToken || process.env.ROCKETCHAT_AUTH_TOKEN || "";
-  const webhookSecret = cfg.webhookSecret || process.env.ROCKETCHAT_WEBHOOK_SECRET || "";
-  const channel = cfg.defaultChannel || process.env.ROCKETCHAT_DEFAULT_CHANNEL || "#crm-leads";
-
-  return {
-    isConfigured() {
-      return Boolean(baseUrl && userId && authToken);
-    },
-    async pushLeadUpdate(payload) {
-      if (!this.isConfigured()) {
-        logNotification({
-          recipientType: "admin",
-          recipientRef: "rocketchat_crm",
-          channel: "rocketchat",
-          subject: `CRM Lead: ${payload.fullName}`,
-          body: JSON.stringify(payload),
-          status: "not_configured",
-          errorMessage: "RocketChat URL/UserID/AuthToken not configured",
-        });
-        return {
-          ok: false,
-          status: "not_configured",
-          message: "RocketChat CRM integration is Not Configured. Save URL, User ID & Auth Token in Admin Integrations.",
-        };
-      }
-
-      try {
-        const res = await fetch(`${baseUrl}/api/v1/chat.postMessage`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-User-Id": userId,
-            "X-Auth-Token": authToken,
-          },
-          body: JSON.stringify({
-            channel,
-            text: `[CRM Lead] ${payload.fullName} (${payload.phone}) · Stage: ${payload.stage} · ${payload.estimatedValueKzt} ₸`,
-          }),
-        });
-        if (!res.ok) {
-          return { ok: false, status: "error", message: `RocketChat API HTTP ${res.status}` };
-        }
-        logNotification({
-          recipientType: "admin",
-          recipientRef: channel,
-          channel: "rocketchat",
-          subject: `CRM Lead: ${payload.fullName}`,
-          body: payload.stage,
-          status: "sent",
-        });
-        return { ok: true, status: "configured", message: "Synced to RocketChat CRM" };
-      } catch (err) {
-        return { ok: false, status: "error", message: err instanceof Error ? err.message : "Network error" };
-      }
-    },
-    verifyIncomingWebhook(rawBody, signatureHeader) {
-      return verifyWebhookSignature(rawBody, signatureHeader, webhookSecret);
-    },
-  };
 }
