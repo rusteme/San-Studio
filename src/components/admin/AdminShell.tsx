@@ -56,7 +56,7 @@ export function AdminShell() {
   const [allowedModules, setAllowedModules] = useState<AdminModule[]>([]);
   const [activeMod, setActiveMod] = useState<AdminModule>("calendar");
 
-  const [email, setEmail] = useState("owner@sanstudio.kz");
+  const [email, setEmail] = useState("sarsembaeeva@gmail.com");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
 
@@ -68,7 +68,7 @@ export function AdminShell() {
   const [slotInterval, setSlotInterval] = useState<15 | 30>(30);
   const [prepBuffer, setPrepBuffer] = useState("10");
   const [blockForm, setBlockForm] = useState({
-    staffId: "st-aliya",
+    staffId: "st-owner",
     blockDate: todayAlmatyDate(),
     startTime: "16:00",
     endTime: "17:00",
@@ -225,7 +225,7 @@ export function AdminShell() {
           </form>
           <div className="mt-5 rounded-2xl bg-[#F3EBE2] p-3 text-[11px] text-[#292522]/80">
             <p className="font-semibold">Бастапқы кіру деректері:</p>
-            <p>owner@sanstudio.kz / SanStudio2026!</p>
+            <p>sarsembaeeva@gmail.com / SanStudio2026!</p>
           </div>
         </div>
       </main>

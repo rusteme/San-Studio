@@ -57,13 +57,13 @@ test.after(() => {
 
 test("1. Full guest booking flow (no account) & double-booking prevention", () => {
   const date = futureWorkingDate(0);
-  const slotsBefore = getAvailableSlots({ staffId: "st-aliya", date, durationMinutes: 30 });
+  const slotsBefore = getAvailableSlots({ staffId: "st-owner", date, durationMinutes: 30 });
   assert.ok(slotsBefore.some((s) => s.time === "10:00"), "10:00 should be free initially");
   assert.ok(!slotsBefore.some((s) => s.time === "13:00"), "13:00 lunch break should be excluded");
 
   const booking = createBookingTransactional({
     serviceId: "srv-sugar-bikini",
-    staffId: "st-aliya",
+    staffId: "st-owner",
     date,
     time: "10:00",
     customerName: "Аружан Тест",
@@ -76,13 +76,13 @@ test("1. Full guest booking flow (no account) & double-booking prevention", () =
   assert.equal(booking.totalKzt, 6900);
   assert.equal(booking.startTime, "10:00");
   assert.equal(booking.endTime, "10:30");
+  assert.ok(booking.studioAddress.includes("Түркістан"));
 
-  // Second client attempts exact same slot (or inside 10 min prep buffer 10:30) -> must fail 409
   assert.throws(
     () =>
       createBookingTransactional({
         serviceId: "srv-sugar-bikini",
-        staffId: "st-aliya",
+        staffId: "st-owner",
         date,
         time: "10:00",
         customerName: "Екінші Клиент",
@@ -93,8 +93,7 @@ test("1. Full guest booking flow (no account) & double-booking prevention", () =
     (err: unknown) => err instanceof BookingError && err.status === 409 && err.code === "DOUBLE_BOOKING_CONFLICT"
   );
 
-  // 10:30 is blocked by 10-minute prep buffer after 10:00–10:30 appointment
-  const slotsAfter = getAvailableSlots({ staffId: "st-aliya", date, durationMinutes: 30 });
+  const slotsAfter = getAvailableSlots({ staffId: "st-owner", date, durationMinutes: 30 });
   assert.ok(!slotsAfter.some((s) => s.time === "10:00"));
   assert.ok(!slotsAfter.some((s) => s.time === "10:30"), "10:30 should be blocked by 10m prep buffer");
 });
@@ -103,44 +102,37 @@ test("2. Smart Calendar: 15-min interval, manual blocked slots, holidays & alter
   const db = getDb();
   const date = futureWorkingDate(0);
 
-  // Switch interval to 15 min
   db.prepare(`INSERT OR REPLACE INTO site_content (key, value_kk, value_ru) VALUES ('slot_interval_minutes', '15', '15')`).run();
-  const cal15 = getSmartDayCalendar({ staffId: "st-aliya", date, durationMinutes: 30 });
+  const cal15 = getSmartDayCalendar({ staffId: "st-owner", date, durationMinutes: 30 });
   assert.equal(cal15.intervalMinutes, 15);
   assert.ok(cal15.allSlots.some((s) => s.time === "09:15"));
 
-  // Manual owner block 11:00 - 12:00
   db.prepare(
     `INSERT INTO blocked_slots (id, staff_id, block_date, start_time, end_time, block_type, reason)
-     VALUES (?, 'st-aliya', ?, '11:00', '12:00', 'manual_block', 'Cleaning')`
+     VALUES (?, 'st-owner', ?, '11:00', '12:00', 'manual_block', 'Cleaning')`
   ).run(newId(), date);
 
-  const calBlocked = getSmartDayCalendar({ staffId: "st-aliya", date, durationMinutes: 30 });
+  const calBlocked = getSmartDayCalendar({ staffId: "st-owner", date, durationMinutes: 30 });
   const slot1100 = calBlocked.allSlots.find((s) => s.time === "11:00");
   assert.equal(slot1100?.status, "busy");
 
-  // Busy-slot alternatives should return nearest free times & other specialists
-  const alts = getBusySlotAlternatives({ staffId: "st-aliya", date, durationMinutes: 30, preferredTime: "11:00" });
+  const alts = getBusySlotAlternatives({ staffId: "st-owner", date, durationMinutes: 30, preferredTime: "11:00" });
   assert.ok(alts.sameDayNearest.length > 0);
   assert.ok(alts.nextAvailableDays.length > 0);
 
-  // Holiday blocks whole day (use Wednesday so Sunday remains day_off test)
   const holidayDate = nextWeekdayDate(3);
   db.prepare(`INSERT INTO holidays (id, holiday_date, title_kk, title_ru, is_active) VALUES (?, ?, 'Наурыз', 'Наурыз', 1)`).run(
     newId(),
     holidayDate
   );
-  const calHoliday = getSmartDayCalendar({ staffId: "st-aliya", date: holidayDate, durationMinutes: 30 });
+  const calHoliday = getSmartDayCalendar({ staffId: "st-owner", date: holidayDate, durationMinutes: 30 });
   assert.equal(calHoliday.dayStatus, "holiday");
   assert.equal(calHoliday.freeSlots.length, 0);
 
-  // Restore default 30 min interval
   db.prepare(`INSERT OR REPLACE INTO site_content (key, value_kk, value_ru) VALUES ('slot_interval_minutes', '30', '30')`).run();
 });
 
 test("3. Server Price Calculator & Cheaper Package Recommendation", () => {
-  // Select Deep Bikini + Underarms + Lower Legs in Sugaring -> 8500 + 3500 + 6000 = 18000 (-10% = 16200)
-  // Ready package pkg-sugar-s3 covers those 3 zones for 14700 -> savings 1500 KZT!
   const calc = calculateServicesAndSuggestPackage({
     zoneIds: ["zn-bikini-deep", "zn-underarms", "zn-lower-legs"],
     method: "sugaring",
@@ -154,15 +146,18 @@ test("3. Server Price Calculator & Cheaper Package Recommendation", () => {
 });
 
 test("4. Specialist day off enforcement", () => {
+  const db = getDb();
   const sunday = nextWeekdayDate(0);
-  const slots = getAvailableSlots({ staffId: "st-aliya", date: sunday, durationMinutes: 30 });
+  db.prepare("UPDATE staff_schedules SET is_working = 0, is_day_off = 1 WHERE staff_id = 'st-owner' AND day_of_week = 0").run();
+
+  const slots = getAvailableSlots({ staffId: "st-owner", date: sunday, durationMinutes: 30 });
   assert.equal(slots.length, 0);
 
   assert.throws(
     () =>
       createBookingTransactional({
         serviceId: "srv-sugar-bikini",
-        staffId: "st-aliya",
+        staffId: "st-owner",
         date: sunday,
         time: "11:00",
         customerName: "Демалыс Клиент",
@@ -171,6 +166,8 @@ test("4. Specialist day off enforcement", () => {
       }),
     (err: unknown) => err instanceof BookingError && err.code === "STAFF_DAY_OFF"
   );
+
+  db.prepare("UPDATE staff_schedules SET is_working = 1, is_day_off = 0 WHERE staff_id = 'st-owner' AND day_of_week = 0").run();
 });
 
 test("5. Reschedule, Cancel & RBAC + Honest Unconfigured Integrations", () => {
@@ -178,7 +175,7 @@ test("5. Reschedule, Cancel & RBAC + Honest Unconfigured Integrations", () => {
   const date = futureWorkingDate(0);
   const booking = createBookingTransactional({
     serviceId: "srv-sugar-legs",
-    staffId: "st-aliya",
+    staffId: "st-owner",
     date,
     time: "15:00",
     customerName: "Бонус Клиент",

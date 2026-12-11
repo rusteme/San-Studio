@@ -907,10 +907,17 @@ export function HomeClient({ data }: { data: CatalogPayload }) {
                 <Clock className="h-4 w-4 text-[#C69C88]" />
                 <span>{sc("working_hours", "09:00 – 21:00")} (Asia/Almaty)</span>
               </p>
-              <p className="flex items-center gap-3">
+              <a
+                href={sc("contact_instagram_url", "https://www.instagram.com/sarsembaeeva/")}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-3 hover:text-[#C69C88]"
+              >
                 <Instagram className="h-4 w-4 text-[#C69C88]" />
-                <span>{branch?.instagram_handle || sc("contact_instagram", "@san.depil.studio")}</span>
-              </p>
+                <span className="underline decoration-[#C69C88]/50 underline-offset-4">
+                  {branch?.instagram_handle || sc("contact_instagram", "@sarsembaeeva")}
+                </span>
+              </a>
             </div>
           </div>
 

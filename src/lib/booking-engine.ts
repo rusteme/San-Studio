@@ -878,7 +878,8 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
     const endParts = utcIsoToAlmatyParts(endAt);
     const servicesLabel = items.map((i) => (input.locale === "ru" ? i.labelRu : i.labelKk)).join(", ");
     const studioAddress =
-      (input.locale === "ru" ? branch?.address_ru : branch?.address_kk) || "Алматы қ., Достық даңғылы, 108";
+      (input.locale === "ru" ? branch?.address_ru : branch?.address_kk) ||
+      "Түркістан қ., Тәуке хан даңғылы, 118 (2-қабат)";
 
     return {
       appointmentId,

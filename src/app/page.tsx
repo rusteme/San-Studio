@@ -37,13 +37,13 @@ export default function HomePage() {
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "BeautySalon",
-    name: siteContent.studio_name?.kk || "SÄN STUDIO",
+    name: siteContent.studio_name?.kk || "SAN STUDIO",
     description: siteContent.studio_tagline?.kk || "Premium Depilation & Laser Studio",
-    telephone: branch?.phone || "+77000000000",
+    telephone: branch?.phone || "+77074042006",
     address: {
       "@type": "PostalAddress",
-      streetAddress: branch?.address_ru || "Almaty",
-      addressLocality: "Almaty",
+      streetAddress: branch?.address_ru || "г. Туркестан, пр. Тауке хана, 118 (2-этаж)",
+      addressLocality: "Turkestan",
       addressCountry: "KZ",
     },
     openingHours: `Mo-Su ${branch?.open_time || "09:00"}-${branch?.close_time || "21:00"}`,

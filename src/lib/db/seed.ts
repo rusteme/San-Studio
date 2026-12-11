@@ -31,10 +31,8 @@ export function seedSystemDefaults(): void {
   runInTransaction((db) => {
     const defaultPass = process.env.ADMIN_DEFAULT_PASSWORD || "SanStudio2026!";
     const staffAccounts = [
-      { id: "usr-owner-1", email: "owner@sanstudio.kz", phone: "+77001110001", role: "owner", name: "Айдана Нұрланқызы (Owner)" },
-      { id: "usr-admin-1", email: "admin@sanstudio.kz", phone: "+77001110002", role: "administrator", name: "Мәдина Серікова (Admin)" },
-      { id: "usr-spec-1", email: "specialist@sanstudio.kz", phone: "+77001110003", role: "specialist", name: "Әлия Төлегенова (Specialist)" },
-      { id: "usr-acc-1", email: "accountant@sanstudio.kz", phone: "+77001110004", role: "accountant", name: "Динара Қайратова (Accountant)" },
+      { id: "usr-owner-1", email: "sarsembaeeva@gmail.com", phone: "+77074042006", role: "owner", name: "Sarsembaeeva (SAN STUDIO)" },
+      { id: "usr-admin-1", email: "admin@sanstudio.kz", phone: "+77001110002", role: "administrator", name: "Әкімші (Admin)" },
     ];
 
     for (const acc of staffAccounts) {
@@ -50,17 +48,18 @@ export function seedSystemDefaults(): void {
     }
 
     const siteDefaults: Array<[string, string, string]> = [
-      ["studio_name", "SÄN STUDIO", "SÄN STUDIO"],
+      ["studio_name", "SAN STUDIO", "SAN STUDIO"],
       ["studio_tagline", "Органикалық шугаринг, балауыз және сапфирлі лазер эстетикасы", "Эстетика органического шугаринга, воска и сапфирового лазера"],
-      ["hero_eyebrow", "АЛМАТЫ · ПРЕМИУМ ЭПИЛЯЦИЯ СТУДИЯСЫ", "АЛМАТЫ · ПРЕМИУМ СТУДИЯ ЭПИЛЯЦИИ"],
+      ["hero_eyebrow", "ТҮРКІСТАН · ПРЕМИУМ ЭПИЛЯЦИЯ СТУДИЯСЫ", "ТУРКЕСТАН · ПРЕМИУМ СТУДИЯ ЭПИЛЯЦИИ"],
       ["hero_title", "Жібектей мінсіз тері — нәзік күтім өнері", "Безупречная гладкость — искусство деликатного ухода"],
       ["hero_subtitle", "Табиғи қант пастасы, италиялық полимерлі балауыз және ауыртпайтын диодты лазер 808 нм. Әр процедура — жеке стерильді протокол.", "Органическая сахарная паста, итальянский полимерный воск и безболезненный диодный лазер 808 нм по индивидуальному стерильному протоколу."],
-      ["contact_phone", "+7 (700) 000-00-00", "+7 (700) 000-00-00"],
-      ["contact_whatsapp", "77000000000", "77000000000"],
-      ["contact_instagram", "@san.depil.studio", "@san.depil.studio"],
-      ["contact_2gis_url", "https://2gis.kz/almaty", "https://2gis.kz/almaty"],
-      ["contact_address", "Алматы қ., Достық даңғылы, 108 (Admin Settings арқылы өзгертуге болады)", "г. Алматы, пр. Достык, 108 (редактируется в Admin Settings)"],
-      ["working_hours", "Күн сайын 09:00 – 21:00", "Ежедневно 09:00 – 21:00"],
+      ["contact_phone", "+7 (707) 404-20-06", "+7 (707) 404-20-06"],
+      ["contact_whatsapp", "77074042006", "77074042006"],
+      ["contact_instagram", "@sarsembaeeva", "@sarsembaeeva"],
+      ["contact_instagram_url", "https://www.instagram.com/sarsembaeeva/", "https://www.instagram.com/sarsembaeeva/"],
+      ["contact_2gis_url", "https://2gis.kz/kk/turkestan", "https://2gis.kz/kk/turkestan"],
+      ["contact_address", "Түркістан қ., Тәуке хан даңғылы, 118 (2-қабат)", "г. Туркестан, пр. Тауке хана, 118 (2-этаж)"],
+      ["working_hours", "Күн сайын: 09:00 – 21:00", "Ежедневно: 09:00 – 21:00"],
       ["slot_interval_minutes", "30", "30"],
       ["prep_buffer_minutes", "10", "10"],
       ["google_calendar_id", "", ""],
@@ -127,73 +126,46 @@ export function seedDemoDataset(): void {
   runInTransaction((db) => {
     db.prepare(`INSERT OR REPLACE INTO site_content (key, value_kk, value_ru) VALUES ('demo_data_purged', 'false', 'false')`).run();
 
-    // 1. Branch
-    const branchId = "br-almaty-central";
+    // 1. Real Studio Branch (Turkestan)
+    const branchId = "br-turkestan-main";
     db.prepare(
       `INSERT OR IGNORE INTO branches (id, name_kk, name_ru, city, address_kk, address_ru, phone, whatsapp_number, instagram_handle, open_time, close_time, is_active, is_demo)
-       VALUES (?, ?, ?, 'Almaty', ?, ?, '+7 (700) 000-00-00', '77000000000', '@san.depil.studio', '09:00', '21:00', 1, 1)`
+       VALUES (?, ?, ?, 'Turkestan', ?, ?, '+7 (707) 404-20-06', '77074042006', '@sarsembaeeva', '09:00', '21:00', 1, 0)`
     ).run(
       branchId,
-      "SÄN Studio · Достық",
-      "SÄN Studio · Достык",
-      "Алматы қ., Достық даңғылы, 108",
-      "г. Алматы, пр. Достык, 108"
+      "SAN STUDIO · Түркістан",
+      "SAN STUDIO · Туркестан",
+      "Түркістан қ., Тәуке хан даңғылы, 118 (2-қабат)",
+      "г. Туркестан, пр. Тауке хана, 118 (2-этаж)"
     );
 
-    // 2. Specialists
+    // 2. Single Owner-Specialist ("Жалғыз өзім")
     const specialists = [
       {
-        id: "st-aliya",
-        userId: "usr-spec-1",
-        name: "Әлия Төлегенова",
-        titleKk: "Аға шугаринг және балауыз технологы",
-        titleRu: "Старший технолог по шугарингу и воску",
-        bioKk: "7 жылдық тәжірибе, сезімтал терімен жұмыс істеу және авторлық жылдам техника маманы.",
-        bioRu: "7 лет опыта, эксперт по работе с чувствительной кожей и скоростной технике.",
-        exp: 7,
-        specs: ["sugaring", "wax", "skincare"],
-        avatar: "/images/hero-smooth-skin.webp",
-        offDay: 0, // Sunday off
-      },
-      {
-        id: "st-kamila",
-        userId: null,
-        name: "Камила Есенбаева",
-        titleKk: "Лазерлік эпиляция маманы (Мед. білім)",
-        titleRu: "Специалист лазерной эпиляции (Мед. образование)",
-        bioKk: "Диодты 808 нм лазермен қауіпсіз хаттама бойынша 5 жылдық тәжірибесі бар маман.",
-        bioRu: "Специалист с медицинским образованием и 5-летним опытом работы на диодном лазере 808 нм.",
+        id: "st-owner",
+        userId: "usr-owner-1",
+        name: "Sarsembaeeva",
+        titleKk: "SAN STUDIO негізін қалаушы және шебер",
+        titleRu: "Основатель SAN STUDIO и ведущий мастер",
+        bioKk: "Түркістан қаласындағы жеке депиляция және тері күтімі шебері. Стерильді хаттама және сезімтал теріге нәзік күтім.",
+        bioRu: "Ведущий мастер депиляции и ухода за кожей в Туркестане. Индивидуальный стерильный протокол и деликатный подход.",
         exp: 5,
-        specs: ["laser", "skincare"],
-        avatar: "/images/laser-treatment.webp",
-        offDay: 1, // Monday off
-      },
-      {
-        id: "st-zarina",
-        userId: null,
-        name: "Зарина Асқарова",
-        titleKk: "Шугаринг және интимді аймақ шебері",
-        titleRu: "Мастер шугаринга и деликатных зон",
-        bioKk: "Ауырсынусыз нәзік депиляция және ішке өскен түктерді алдын алу бойынша сертификатталған маман.",
-        bioRu: "Сертифицированный мастер безболезненной депиляции и профилактики вросших волос.",
-        exp: 4,
-        specs: ["sugaring", "wax"],
-        avatar: "/images/sugaring-treatment.webp",
-        offDay: 2, // Tuesday off
+        specs: ["sugaring", "wax", "laser", "skincare"],
+        avatar: "/images/hero-smooth-skin.webp",
       },
     ];
 
     for (const sp of specialists) {
       db.prepare(
         `INSERT OR IGNORE INTO staff (id, user_id, branch_id, full_name, role_title_kk, role_title_ru, bio_kk, bio_ru, experience_years, specializations_json, avatar_url, is_active, is_demo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)`
       ).run(sp.id, sp.userId, branchId, sp.name, sp.titleKk, sp.titleRu, sp.bioKk, sp.bioRu, sp.exp, JSON.stringify(sp.specs), sp.avatar);
 
       for (let dow = 0; dow <= 6; dow++) {
         db.prepare(
           `INSERT OR IGNORE INTO staff_schedules (id, staff_id, day_of_week, is_working, start_time, end_time, is_day_off)
-           VALUES (?, ?, ?, ?, '09:00', '20:00', ?)`
-        ).run(`${sp.id}-dow-${dow}`, sp.id, dow, dow === sp.offDay ? 0 : 1, dow === sp.offDay ? 1 : 0);
+           VALUES (?, ?, ?, 1, '09:00', '21:00', 0)`
+        ).run(`${sp.id}-dow-${dow}`, sp.id, dow);
       }
 
       // Daily lunch break 13:00 - 14:00
@@ -674,12 +646,12 @@ export function seedDemoDataset(): void {
 
     db.prepare(
       `INSERT OR IGNORE INTO appointments (id, booking_code, branch_id, customer_id, staff_id, primary_service_id, start_at, end_at, status, subtotal_kzt, discount_kzt, bonus_used_kzt, total_kzt, source, client_comment, is_demo)
-       VALUES ('apt-demo-1', 'SAN-1001', ?, ?, 'st-kamila', 'srv-laser-bikini', ?, ?, 'completed', 12000, 3100, 0, 8900, 'web', 'Демо жазба', 1)`
+       VALUES ('apt-demo-1', 'SAN-1001', ?, ?, 'st-owner', 'srv-laser-bikini', ?, ?, 'completed', 12000, 3100, 0, 8900, 'web', 'Демо жазба', 1)`
     ).run(branchId, cust1, apt1Start, apt1End);
 
     db.prepare(
       `INSERT OR IGNORE INTO appointments (id, booking_code, branch_id, customer_id, staff_id, primary_service_id, start_at, end_at, status, subtotal_kzt, discount_kzt, bonus_used_kzt, total_kzt, source, client_comment, is_demo)
-       VALUES ('apt-demo-2', 'SAN-1002', ?, ?, 'st-aliya', 'srv-sugar-legs', ?, ?, 'confirmed', 11000, 0, 0, 11000, 'web', 'Кешке ыңғайлы', 1)`
+       VALUES ('apt-demo-2', 'SAN-1002', ?, ?, 'st-owner', 'srv-sugar-legs', ?, ?, 'confirmed', 11000, 0, 0, 11000, 'web', 'Кешке ыңғайлы', 1)`
     ).run(branchId, cust2, apt2Start, apt2End);
 
     db.prepare(

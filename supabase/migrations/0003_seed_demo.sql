@@ -6,15 +6,15 @@
 INSERT INTO branches (id, name_kk, name_ru, city, address_kk, address_ru, phone, whatsapp_number, instagram_handle, is_demo)
 VALUES (
   '11111111-1111-4111-8111-111111111101',
-  'SÄN Studio · Орталық филиал',
-  'SÄN Studio · Центральный филиал',
-  'Almaty',
-  'Достық даңғылы, 108 (Admin Settings арқылы өзгертуге болады)',
-  'пр. Достык, 108 (редактируется в Admin Settings)',
-  '+7 (700) 000-00-00',
-  '77000000000',
-  '@san.depil.studio',
-  TRUE
+  'SAN STUDIO · Түркістан',
+  'SAN STUDIO · Туркестан',
+  'Turkestan',
+  'Түркістан қ., Тәуке хан даңғылы, 118 (2-қабат)',
+  'г. Туркестан, пр. Тауке хана, 118 (2-этаж)',
+  '+7 (707) 404-20-06',
+  '77074042006',
+  '@sarsembaeeva',
+  FALSE
 ) ON CONFLICT DO NOTHING;
 
 INSERT INTO service_categories (id, slug, name_kk, name_ru, description_kk, description_ru, image_url, sort_order)
