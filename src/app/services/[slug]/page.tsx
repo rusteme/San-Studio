@@ -1,3 +1,4 @@
+import { servicePhoto } from "@/lib/servicePhoto";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -42,7 +43,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     openGraph: {
       title: `${srv.name_kk} · SÄN STUDIO`,
       description: srv.description_ru,
-      images: srv.image_url ? [srv.image_url] : ["/images/studio-reception.webp"],
+      images: [servicePhoto(srv)],
     },
   };
 }
@@ -72,7 +73,7 @@ export default async function ServiceDetailPage({ params }: { params: Promise<{ 
 
         <div className="mt-6 overflow-hidden rounded-[2rem] border border-[#E8D9CA] bg-white shadow-sm">
           <img
-            src={srv.image_url || "/images/sugaring-treatment.webp"}
+            src={servicePhoto(srv)}
             alt={srv.name_kk}
             className="h-64 w-full object-cover sm:h-80"
           />
@@ -95,11 +96,11 @@ export default async function ServiceDetailPage({ params }: { params: Promise<{ 
                 <span>{srv.duration_minutes} мин</span>
               </div>
               <Link
-                href="/#booking"
+                href={`/?service=${encodeURIComponent(srv.slug)}#booking`}
                 className="ml-auto inline-flex items-center gap-2 rounded-full bg-[#292522] px-6 py-3 text-xs font-semibold text-[#FAF7F2] hover:bg-[#C69C88] hover:text-[#292522]"
               >
                 <Calendar className="h-4 w-4" />
-                Онлайн жазылу / Записаться
+                WhatsApp арқылы жазылу / Запись в WhatsApp
               </Link>
             </div>
 

@@ -1,6 +1,6 @@
 import { ensureBootstrapped } from "@/lib/db/seed";
 import { getDb } from "@/lib/db";
-import { getIntegrationState } from "@/lib/integrations/service";
+
 import { CatalogPayload, HomeClient } from "@/components/HomeClient";
 
 export const dynamic = "force-dynamic";
@@ -30,9 +30,6 @@ export default function HomePage() {
     siteContent[row.key] = { kk: row.value_kk, ru: row.value_ru };
   }
 
-  const ga4 = getIntegrationState("ga4");
-  const metaPixel = getIntegrationState("meta_pixel");
-
   const branch = branches[0] as { phone?: string; address_ru?: string; open_time?: string; close_time?: string } | undefined;
   const jsonLd = {
     "@context": "https://schema.org",
@@ -61,10 +58,6 @@ export default function HomePage() {
       promotions,
       reviews,
       siteContent,
-      analytics: {
-        ga4MeasurementId: ga4.status === "configured" ? ga4.config.measurementId : null,
-        metaPixelId: metaPixel.status === "configured" ? metaPixel.config.pixelId : null,
-      },
     })
   );
 
