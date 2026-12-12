@@ -24,3 +24,9 @@ Copy `.env.example` to `.env.local` (for local) or configure them in **Vercel Pr
 2. Import project in Vercel (`Next.js` framework preset).
 3. Add environment variables (`SESSION_SECRET`, `NEXT_PUBLIC_SITE_URL`, etc.).
 4. Note on SQLite vs PostgreSQL: Local zero-config runs on `node:sqlite` (`./data/studio.db`). On serverless Vercel deployments where filesystem is ephemeral, connect `DATABASE_URL` / Supabase using the provided `supabase/migrations/`.
+
+## Cloudflare Workers
+- Git branch: `main`. Build command: `npm run build:cloudflare`. Deploy command: `npm run deploy:cloudflare`.
+- Set the Worker secrets `SESSION_SECRET` (32 or more characters) and `ADMIN_DEFAULT_PASSWORD` (16 or more characters) before sending traffic. The password initializes new admin accounts only.
+- Cloudflare uses the SQLite storage of the `STUDIO` Durable Object. The local `data/studio.db` is not deployed. A new database is initialized using the application's starter catalog.
+- Keep preview builds off for the production Worker. A separate Worker is recommended for staging.

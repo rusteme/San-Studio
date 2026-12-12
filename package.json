@@ -8,7 +8,9 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/platform.test.ts"
+    "test": "tsx --test tests/platform.test.ts",
+    "build:cloudflare": "opennextjs-cloudflare build",
+    "deploy:cloudflare": "opennextjs-cloudflare deploy"
   },
   "dependencies": {
     "@fontsource/cormorant-garamond": "^5.3.1",
@@ -21,6 +23,8 @@
     "zod": "^3.25.49"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "4.20260702.1",
+    "@opennextjs/cloudflare": "1.21.0",
     "@tailwindcss/postcss": "^4.1.8",
     "@types/node": "^22.15.29",
     "@types/react": "^19.1.6",
@@ -28,6 +32,7 @@
     "sharp": "^0.35.6",
     "tailwindcss": "^4.1.8",
     "tsx": "^4.23.15",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "wrangler": "4.173.1"
   }
 }

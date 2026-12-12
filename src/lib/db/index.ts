@@ -1,7 +1,25 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+
+export interface StudioDatabase {
+  exec(sql: string): void;
+  prepare(sql: string): {
+    get(...params: SQLInputValue[]): unknown;
+    all(...params: SQLInputValue[]): unknown[];
+    run(...params: SQLInputValue[]): unknown;
+  };
+}
+
+export interface StudioStorage {
+  db: StudioDatabase;
+  transaction<T>(fn: () => T): T;
+}
+
+declare global {
+  var getSanStudioStorage: (() => StudioStorage) | undefined;
+}
 
 const globalForDb = globalThis as unknown as {
   __sanStudioDb?: DatabaseSync;
@@ -13,7 +31,11 @@ export function getDbPath(): string {
   return path.isAbsolute(configured) ? configured : path.join(process.cwd(), configured);
 }
 
-export function getDb(): DatabaseSync {
+export function getDb(): StudioDatabase {
+  if (globalThis.getSanStudioStorage) {
+    return globalThis.getSanStudioStorage().db;
+  }
+
   const dbPath = getDbPath();
   if (globalForDb.__sanStudioDb && globalForDb.__sanStudioDbPath === dbPath) {
     return globalForDb.__sanStudioDb;
@@ -47,7 +69,12 @@ export function newId(): string {
   return crypto.randomUUID();
 }
 
-export function runInTransaction<T>(fn: (db: DatabaseSync) => T): T {
+export function runInTransaction<T>(fn: (db: StudioDatabase) => T): T {
+  const storage = globalThis.getSanStudioStorage?.();
+  if (storage) {
+    return storage.transaction(() => fn(storage.db));
+  }
+
   const db = getDb();
   db.exec("BEGIN IMMEDIATE;");
   try {
@@ -64,7 +91,7 @@ export function runInTransaction<T>(fn: (db: DatabaseSync) => T): T {
   }
 }
 
-function initSchema(db: DatabaseSync): void {
+export function initSchema(db: StudioDatabase): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
