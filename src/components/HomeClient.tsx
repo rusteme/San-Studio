@@ -133,13 +133,16 @@ export function HomeClient({data}: {data: CatalogPayload}) {
   }
   return <main id="top" lang={locale} className="mx-auto max-w-6xl px-4 pb-28 text-[#402d25] sm:px-8 [&_section]:scroll-mt-6">
     <header className={row+" py-5"}>
-      <a href="#top" className="font-serif-display text-xl font-bold tracking-widest sm:text-3xl">{sc("studio_name","SAN STUDIO")}</a>
+      <a href="#top" className="font-serif-display inline-flex items-center gap-1.5 whitespace-nowrap text-base font-bold tracking-wider min-[375px]:text-xl sm:gap-2.5 sm:text-3xl sm:tracking-widest">
+        <img src="/icon.png" alt="" width={40} height={40} className="size-7 shrink-0 min-[375px]:size-8 sm:size-10" />
+        {sc("studio_name","SAN STUDIO")}
+      </a>
       <nav className="hidden gap-7 text-sm md:flex">
         <a href="#services">{nav.services}</a><a href="#about">{nav.about}</a><a href="#contacts">{nav.contacts}</a>
       </nav>
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2 sm:gap-3">
         <button className="cursor-pointer text-sm font-bold" onClick={()=>setLocale(kk?"ru":"kk")}>{tr("RU","ҚАЗ")}</button>
-        <a className={dark} href={cart.length?"#booking":"#services"}>{tr("Жазылу","Запись")}</a>
+        <a className={dark+" max-sm:px-3 max-sm:text-xs"} href={cart.length?"#booking":"#services"}>{tr("Жазылу","Запись")}</a>
       </div>
     </header>
     <section className="grid overflow-hidden rounded-[2rem] bg-[#f0e4d7] md:grid-cols-2">
