@@ -61,7 +61,7 @@ export function InteractiveBodyMap({
 
   const zoneByCode = new Map(zones.map((z) => [z.code, z]));
 
-  function renderHotspot(code: string, cx: number, cy: number, rx: number, ry: number) {
+  function renderHotspot(code: string, cx: number, cy: number, rx: number, ry: number, angle = 0) {
     const zone = zoneByCode.get(code);
     if (!zone) return null;
     const isSelected = selectedZoneIds.includes(zone.id);
@@ -69,7 +69,8 @@ export function InteractiveBodyMap({
 
     return (
       <g
-        key={code}
+        key={code + "-" + cx}
+        transform={angle ? `rotate(${angle} ${cx} ${cy})` : undefined}
         role="button"
         tabIndex={0}
         aria-pressed={isSelected}
@@ -165,14 +166,18 @@ export function InteractiveBodyMap({
               <path d="M88 94 Q130 85 172 94 L194 162 L206 254 Q206 266 196 266 L186 260 L172 182 L166 142 L162 232 L176 286 L168 485 Q162 492 152 485 L138 320 L130 302 L122 320 L108 485 Q98 492 92 485 L84 286 L98 232 L94 142 L88 182 L74 260 L64 266 Q54 266 54 254 L66 162 Z" />
             </g>
 
+            <g>
+              {renderHotspot("arms_full", 78, 165, 10, 25, 11)}
+              {renderHotspot("arms_full", 182, 165, 10, 25, -11)}
+              {renderHotspot("arms_half", 69, 222, 10, 26, 9)}
+              {renderHotspot("arms_half", 191, 222, 10, 26, -9)}
+            </g>
             {view === "front" ? (
               <g>
                 {renderHotspot("face", 130, 51, 14, 10)}
                 {renderHotspot("neck", 130, 82, 13, 8)}
                 {renderHotspot("underarms", 95, 136, 11, 12)}
                 {renderHotspot("underarms", 165, 136, 11, 12)}
-                {renderHotspot("arms_half", 66, 224, 11, 26)}
-                {renderHotspot("arms_full", 193, 198, 12, 42)}
                 {renderHotspot("abdomen", 130, 206, 22, 24)}
                 {renderHotspot("bikini_classic", 130, 262, 26, 12)}
                 {renderHotspot("bikini_deep", 130, 282, 18, 13)}
@@ -185,8 +190,6 @@ export function InteractiveBodyMap({
               <g>
                 {renderHotspot("neck", 130, 82, 14, 9)}
                 {renderHotspot("back_upper", 130, 142, 30, 28)}
-                {renderHotspot("arms_full", 68, 198, 11, 38)}
-                {renderHotspot("arms_full", 192, 198, 11, 38)}
                 {renderHotspot("lower_back", 130, 208, 25, 18)}
                 {renderHotspot("glutes", 130, 266, 36, 22)}
                 {renderHotspot("thighs", 107, 344, 15, 36)}
