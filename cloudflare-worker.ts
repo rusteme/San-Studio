@@ -6,6 +6,7 @@ import { initSchema, type StudioStorage } from "./src/lib/db";
 import next from "./.open-next/worker.js";
 
 interface Env {
+  SAN_PREVIEW?: string;
   BACKUPS?: StudioStorage["backups"];
   STUDIO: DurableObjectNamespace;
   ADMIN_DEFAULT_PASSWORD?: string;
@@ -58,6 +59,13 @@ export class Studio {
 
 export default {
   fetch(request: WorkerRequest, env: Env) {
+    const path=new URL(request.url).pathname;
+    if(env.SAN_PREVIEW==="isolated") {
+      if(path==="/") return Response.redirect(new URL("/demo",request.url).href,302);
+      if(path!=="/demo"&&!path.startsWith("/_next/static/"))return new Response("Preview only",{status:404});
+      return next.fetch(request,env,{waitUntil:()=>{}});
+    }
+    if(path==="/demo")return new Response("Not found",{status:404});
     if ((env.SESSION_SECRET?.length ?? 0) < 32 || (env.ADMIN_DEFAULT_PASSWORD?.length ?? 0) < 16) {
       return new Response("Studio setup is incomplete.", { status: 503 });
     }

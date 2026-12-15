@@ -4,7 +4,7 @@ import {todayAlmatyDate} from "@/lib/timezone";
 
 const endpoint="/api/admin/operations";
 const btn="rounded-full bg-[#292522] text-white px-4 py-2 disabled:opacity-50";
-export function Operations({mode}:{mode:"backup"|"sync"|"finance"}) {
+export function Operations({mode,demo=false}:{demo?:boolean;mode:"backup"|"sync"|"finance"}) {
   const [day,setDay]=useState(todayAlmatyDate);
   const [key,setKey]=useState("");
   const [busy,setBusy]=useState(false);
@@ -42,12 +42,12 @@ export function Operations({mode}:{mode:"backup"|"sync"|"finance"}) {
       }else setStatus(data.message);
     }catch(e){setStatus(e instanceof Error?e.message:"Қате");}finally{setBusy(false);}
   }
-  return <fieldset disabled={busy} className="min-w-0 w-full space-y-3 rounded-2xl border border-[#E8D9CA] bg-white p-4 text-sm">
+  return <fieldset disabled={busy||(demo&&mode!=="finance")} className="min-w-0 w-full space-y-3 rounded-2xl border border-[#E8D9CA] bg-white p-4 text-sm">
     <legend className="font-bold">{mode==="finance"?"Айлық қаржы есебі":mode==="sync"?"Сыртқы сервистер":"Шифрланған көшірме"}</legend>
     {mode==="finance"?<>
       <div className="flex flex-wrap gap-3"><input aria-label="Есеп айы" type="month" value={month} onChange={e=>{if(e.target.value)setDay(e.target.value+"-01");}}/>
       <button type="button" onClick={()=>refresh(v=>v+1)}>Жаңарту</button>
-      <a className={btn} href={url+"&format=xlsx"}>Excel (.xlsx)</a></div>
+      {demo?<span className={btn}>Excel (.xlsx) · Демо</span>:<a className={btn} href={url+"&format=xlsx"}>Excel (.xlsx)</a>}</div>
       <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-right text-xs"><tbody>
       {rows.map((row,i)=><tr key={i} className="border-b first:bg-[#F3EBE2] last:font-bold">{row.map((v,j)=><td className="p-2 first:text-left" key={j}>{typeof v==="number"?v.toLocaleString("kk-KZ"):v}</td>)}</tr>)}
       </tbody></table></div><p>Расталған төлемдер мен тіркелген шығыстар. Демо деректер есептелмейді.</p>
@@ -57,7 +57,7 @@ export function Operations({mode}:{mode:"backup"|"sync"|"finance"}) {
       {Object.entries({calendar:"Google Calendar",sheets:"Google Sheets",telegram:"Telegram қосу"}).map(([k,v])=><button key={k} type="button" className={btn} onClick={()=>run(k)}>{v}</button>)}</div>
     </>:<>
       <p>Құпиясөз менеджерінде кездейсоқ 64 HEX таңба жасаңыз (0–9, a–f). Кілтті бөлек сақтаңыз. Онсыз қалпына келтіру мүмкін емес.</p>
-      <input className="w-full border rounded p-2" type="password" autoComplete="new-password" placeholder="Көшірме кілті" value={key} onChange={e=>setKey(e.target.value)}/>
+      <input className="w-full border rounded p-2" type="password" autoComplete="new-password" placeholder={demo?"Демоға кілт енгізбеңіз":"Көшірме кілті"} value={key} onChange={e=>setKey(e.target.value)}/>
       <div className="flex flex-wrap gap-2">{["backup","r2"].map(k=><button key={k} type="button" disabled={!/^[0-9a-f]{64}$/i.test(key)} className={btn} onClick={()=>run(k)}>{k==="backup"?"Жүктеу":"R2-ге сақтау"}</button>)}</div>
     </>}
     <p role="status" className="break-words">{busy?"Орындалуда…":status}</p>
