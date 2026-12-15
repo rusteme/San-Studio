@@ -4,6 +4,7 @@ import { todayAlmatyDate } from "@/lib/timezone";
 type Staff={id:string;full_name:string};
 type Board={days:{date:string;status:string;free:number;busy:number}[];calendar:{allSlots:{time:string;endTime:string;status:string}[]};blocks:{id:string;start_time:string;end_time:string}[]};
 export function CalendarBoard({staff}:{staff:Staff[]}) {
+ const [view,setView]=useState("month");
  const [id,setId]=useState("");
  const [date,setDate]=useState(todayAlmatyDate);
  const [duration,setDuration]=useState(30);
@@ -17,12 +18,12 @@ export function CalendarBoard({staff}:{staff:Staff[]}) {
   if(!staffId||!date)return;
   const controller=new AbortController();
   setBoard(null);setSelected("");setError("");
-  const q=new URLSearchParams({staffId,month:date.slice(0,7),date,duration:String(duration)});
+  const q=new URLSearchParams({staffId,view,month:date.slice(0,7),date,duration:String(duration)});
   fetch("/api/admin/calendar-board?"+q,{signal:controller.signal,cache:"no-store"}).then(async r=>{
    const j=await r.json();if(!r.ok)throw new Error(j.error||"Қате");if(!controller.signal.aborted)setBoard(j);
   }).catch(e=>{if(!controller.signal.aborted)setError(String(e.message));});
   return ()=>controller.abort();
- },[staffId,date,duration,revision]);
+ },[staffId,date,duration,revision,view]);
  async function save(action:string,blockId?:string){
   setSaving(true);setError("");
   try{
@@ -35,7 +36,11 @@ export function CalendarBoard({staff}:{staff:Staff[]}) {
  const colors:Record<string,string>={free:"bg-emerald-100 text-emerald-900",busy:"bg-rose-100 text-rose-900",break:"bg-amber-100 text-amber-900",past:"bg-gray-100 text-gray-600",ended:"bg-gray-100 text-gray-600"};
  const offset=date? (new Date(date.slice(0,7)+"-01T00:00:00Z").getUTCDay()+6)%7:0;
  return <section className="rounded-2xl border border-[#E8D9CA] bg-white p-4 space-y-4">
-  <h2 className="text-lg font-bold">Мастердің айлық күнтізбесі</h2>
+  <h2 className="text-lg font-bold">Маман күнтізбесі</h2>
+  <div className="flex flex-wrap gap-2 text-sm">
+   {Object.entries({day:"Күн",week:"Апта",month:"Ай"}).map(([key,label])=><button type="button" key={key} aria-pressed={view===key} className={"rounded-full px-4 py-2 "+(view===key?"bg-[#292522] text-white":"bg-[#F3EBE2]")} onClick={()=>setView(key)}>{label}</button>)}
+   <button type="button" className="underline" onClick={()=>setDate(todayAlmatyDate())}>Бүгін</button>
+  </div>
   <p className="text-xs text-gray-600">WhatsApp арқылы келісілген уақытты жеке деректерсіз бекітіңіз. Жасыл — қызметке бос уақыт бар; қызыл — бос уақыт жоқ.</p>
   <div className="flex flex-wrap gap-3 text-sm">
    <label>Маман <select className="border rounded p-2" value={staffId} onChange={e=>setId(e.target.value)}>{staff.map(s=><option key={s.id} value={s.id}>{s.full_name}</option>)}</select></label>
@@ -44,12 +49,12 @@ export function CalendarBoard({staff}:{staff:Staff[]}) {
    <button className="border rounded px-3" onClick={()=>setRevision(v=>v+1)}>Жаңарту</button>
   </div>
   {error&&<p role="alert" className="text-rose-700">{error}</p>}
-  {!staffId?<p>Маман қосыңыз.</p>:!board?<p>Кесте жүктелуде…</p>:<>
-  <div className="grid grid-cols-7 gap-1 text-xs">
+  {!staffId?<p>Маман қосыңыз.</p>:!board?(error?null:<p>Кесте жүктелуде…</p>):<>
+  {view!=="day"&&<div className="grid grid-cols-7 gap-1 text-[10px] sm:text-xs">
    {["Дс","Сс","Ср","Бс","Жм","Сб","Жс"].map(d=><span key={d} className="text-center font-semibold">{d}</span>)}
-   {Array.from({length:offset},(_,i)=><span key={"blank"+i}/>)}
-   {board.days.map(d=><button key={d.date} onClick={()=>setDate(d.date)} className={"rounded p-2 min-h-14 "+(d.status!=="working"||d.date<todayAlmatyDate()?"bg-gray-100":d.free?"bg-emerald-100":"bg-rose-100")+(d.date===date?" ring-2 ring-[#292522]":"")}><strong>{Number(d.date.slice(-2))}</strong><br/><span>{d.date<todayAlmatyDate()?"Өткен":d.status!=="working"?"Дем.":d.free?d.free+" бос":"Жабық"}</span></button>)}
-  </div>
+   {Array.from({length:view==="week"?0:offset},(_,i)=><span key={"blank"+i}/>)}
+   {board.days.map(d=><button key={d.date} onClick={()=>setDate(d.date)} className={"rounded px-0.5 min-w-0 break-words min-h-14 "+(d.status!=="working"||d.date<todayAlmatyDate()?"bg-gray-100":d.free?"bg-emerald-100":"bg-rose-100")+(d.date===date?" ring-2 ring-[#292522]":"")}><strong>{view==="week"?d.date.slice(5).split("-").reverse().join("."):Number(d.date.slice(-2))}</strong><br/><span>{d.date<todayAlmatyDate()?"Өткен":d.status!=="working"?"Дем.":d.free?d.free+" бос":"Жабық"}</span></button>)}
+  </div>}
   <h3 className="font-semibold">{date} · Бастау уақыттары</h3>
   <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">{board.calendar.allSlots.map(s=><button key={s.time} disabled={s.status!=="free"||saving} onClick={()=>setSelected(s.time)} className={"rounded p-2 text-xs "+(colors[s.status]||"bg-gray-100")+(selected===s.time?" ring-2 ring-[#292522]":"")}><strong>{s.time}</strong><br/>{labels[s.status]||s.status}</button>)}</div>
   {!board.calendar.allSlots.length&&<p>Жұмыс уақыты жоқ.</p>}
