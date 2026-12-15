@@ -30,7 +30,7 @@ const bookingSchema = z.object({
 
 export async function POST(req: NextRequest) {
   ensureBootstrapped();
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0] || "local";
+  const ip = req.headers.get("cf-connecting-ip") || "local";
   const rate = checkRateLimit(`booking:${ip}`, 15, 60_000);
   if (!rate.allowed) {
     return NextResponse.json(
@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
 
     await sendTelegramAdminAlert(
       "✨ Жаңа жазылу / Новая запись",
-      `Код: <b>${result.bookingCode}</b>\nКлиент: ${parsed.data.customerName} (${parsed.data.customerPhone})\nКүні/Уақыты: ${result.date} ${result.startTime}–${result.endTime} (Asia/Almaty)\nСома: ${result.totalKzt} ₸`
+      `Код: ${result.bookingCode}\nКүні/Уақыты: ${result.date} ${result.startTime}–${result.endTime} (Asia/Almaty)\nСома: ${result.totalKzt} ₸`
     );
 
     return NextResponse.json({ ...result, waUrl }, { status: 201 });

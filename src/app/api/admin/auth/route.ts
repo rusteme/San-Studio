@@ -8,7 +8,7 @@ import { writeAuditLog } from "@/lib/audit";
 
 const loginSchema = z.object({
   email: z.string().email(),
-  password: z.string().min(6),
+  password: z.string().min(6).max(128),
 });
 
 export async function GET(req: NextRequest) {
@@ -24,13 +24,14 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   ensureBootstrapped();
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0] || "local";
+  if(req.headers.get("origin")!==req.nextUrl.origin) return NextResponse.json({error:"Forbidden"},{status:403});
+  const ip = req.headers.get("cf-connecting-ip") || "local";
   const rate = checkRateLimit(`admin-login:${ip}`, 10, 10 * 60_000);
   if (!rate.allowed) {
     return NextResponse.json({ error: "Too many login attempts", retryAfterSec: rate.retryAfterSec }, { status: 429 });
   }
 
-  const body = await req.json();
+  const body = await req.json().catch(()=>null);
   const parsed = loginSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Invalid email or password format" }, { status: 400 });
 
@@ -58,7 +59,7 @@ export async function POST(req: NextRequest) {
     role: user.role,
     name: user.full_name || user.email,
     staffId: user.staff_id || undefined,
-  });
+  }, 8*3600);
 
   writeAuditLog({
     actorId: user.id,
@@ -77,15 +78,16 @@ export async function POST(req: NextRequest) {
   });
   res.cookies.set(ADMIN_COOKIE_NAME, token, {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: "strict",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 24 * 7,
+    maxAge: 8*3600,
   });
   return res;
 }
 
 export async function DELETE(req: NextRequest) {
+  if(req.headers.get("origin")!==req.nextUrl.origin) return NextResponse.json({error:"Forbidden"},{status:403});
   const session = getAdminSessionFromRequest(req);
   if (session) {
     writeAuditLog({

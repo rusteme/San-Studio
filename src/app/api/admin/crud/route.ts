@@ -50,6 +50,7 @@ export async function GET(req: NextRequest) {
 
   const db = getDb();
 
+  const own=session.role==="specialist"?session.userId:null;
   switch (resource) {
     case "appointments":
     case "calendar":
@@ -63,20 +64,22 @@ export async function GET(req: NextRequest) {
              JOIN customers c ON c.id = a.customer_id
              JOIN services s ON s.id = a.primary_service_id
              JOIN staff st ON st.id = a.staff_id
+             WHERE (? IS NULL OR st.user_id=?)
              ORDER BY a.start_at DESC
              LIMIT 200`
           )
-          .all(),
+          .all(own,own),
         blockedSlots: db
           .prepare(
             `SELECT b.*, st.full_name as staff_name
              FROM blocked_slots b
              JOIN staff st ON st.id = b.staff_id
+             WHERE (? IS NULL OR st.user_id=?)
              ORDER BY b.block_date DESC, b.start_time ASC`
           )
-          .all(),
+          .all(own,own),
         holidays: db.prepare("SELECT * FROM holidays ORDER BY holiday_date ASC").all(),
-        staff: db.prepare("SELECT id, full_name FROM staff WHERE is_active = 1").all(),
+        staff: db.prepare("SELECT id, full_name FROM staff WHERE is_active = 1 AND (? IS NULL OR user_id=?)").all(own,own),
         settings: db
           .prepare("SELECT key, value_kk FROM site_content WHERE key IN ('slot_interval_minutes', 'prep_buffer_minutes')")
           .all(),
@@ -164,16 +167,22 @@ export async function POST(req: NextRequest) {
   const session = getAdminSessionFromRequest(req);
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const body = await req.json();
+  const body = await req.json().catch(()=>null);
   const action = String(body?.action || "");
   const mod = String(body?.module || "") as AdminModule;
 
-  if (!mod || !canWriteModule(session.role, mod)) {
+  const modules:Record<string,AdminModule>={
+    appointment:"appointments",calendar:"calendar",payment:"finance",expense:"finance",service:"services",
+    zone:"pricing",staff:"staff",promotion:"promotions",review:"reviews",site_content:"content",studio:"content",
+    integration:"integrations",user:"settings",demo:"settings"
+  };
+  if (req.headers.get("origin")!==req.nextUrl.origin || !mod || modules[action.split(".")[0]]!==mod || !canWriteModule(session.role, mod)) {
     return NextResponse.json({ error: `Forbidden: write permission required for ${mod}` }, { status: 403 });
   }
 
   const db = getDb();
 
+  if(session.role==="specialist" && (mod!=="appointments" || !db.prepare("SELECT a.id FROM appointments a JOIN staff s ON s.id=a.staff_id WHERE a.id=? AND s.user_id=? AND s.is_active=1").get(String(body.id),session.userId))) return NextResponse.json({error:"Forbidden"},{status:403});
   try {
     switch (action) {
       case "appointment.status": {
@@ -219,7 +228,7 @@ export async function POST(req: NextRequest) {
       }
 
       case "calendar.unblock_slot": {
-        db.prepare("DELETE FROM blocked_slots WHERE id = ?").run(String(body.id));
+        db.prepare("DELETE FROM blocked_slots WHERE id = ? AND coalesce(reason,'')!='WhatsApp booking'").run(String(body.id));
         return NextResponse.json({ ok: true });
       }
 
@@ -254,7 +263,7 @@ export async function POST(req: NextRequest) {
 
       case "payment.record": {
         const apt = db
-          .prepare("SELECT id, customer_id, total_kzt, booking_code FROM appointments WHERE id = ?")
+          .prepare("SELECT id, customer_id, total_kzt, booking_code FROM appointments WHERE id = ? AND is_demo=0 AND status NOT IN ('cancelled','no_show')")
           .get(String(body.appointmentId)) as
           | { id: string; customer_id: string; total_kzt: number; booking_code: string }
           | undefined;
@@ -262,6 +271,9 @@ export async function POST(req: NextRequest) {
 
         const amount = Number(body.amountKzt ?? apt.total_kzt);
         const method = String(body.method || "kaspi");
+        if(!Number.isSafeInteger(amount)||amount<=0||!["kaspi","card","cash","membership","gift_certificate"].includes(method)) return NextResponse.json({error:"Төлем қате"},{status:400});
+        const paid=db.prepare("SELECT coalesce(sum(amount_kzt),0) paid FROM payments WHERE appointment_id=? AND status='confirmed' AND is_demo=0").get(apt.id) as {paid:number};
+        if(paid.paid+amount>apt.total_kzt) return NextResponse.json({error:"Төлем қалдықтан артық"},{status:409});
         const payId = newId();
 
         runInTransaction((tx) => {
@@ -285,6 +297,8 @@ export async function POST(req: NextRequest) {
       }
 
       case "expense.create": {
+        const day=String(body.expenseDate||todayAlmatyDate());
+        if(!/^20\d\d-\d\d-\d\d$/.test(day)||!Number.isFinite(Date.parse(day))||!new Date(day).toISOString().startsWith(day)||!Number.isSafeInteger(Number(body.amountKzt))||Number(body.amountKzt)<=0||!String(body.title||"").trim()) return NextResponse.json({error:"Шығыс қате"},{status:400});
         const branch = db.prepare("SELECT id FROM branches LIMIT 1").get() as { id: string } | undefined;
         if (!branch) return NextResponse.json({ error: "No active branch" }, { status: 400 });
         const id = newId();
@@ -520,6 +534,7 @@ export async function POST(req: NextRequest) {
       }
 
       case "user.create": {
+        if(typeof body.password!=="string"||body.password.length<16||body.password.length>128) return NextResponse.json({error:"Құпиясөз 16–128 таңба болуы керек"},{status:400});
         const id = newId();
         const email = String(body.email).trim().toLowerCase();
         db.prepare("INSERT INTO users (id, email, phone, password_hash, role, is_active) VALUES (?, ?, ?, ?, ?, 1)").run(
@@ -543,15 +558,6 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true, demoStats: getDemoStats() });
       }
 
-      case "backup.export": {
-        const tables = ["branches", "staff", "staff_schedules", "services", "body_zones", "customers", "appointments", "holidays", "blocked_slots", "payments", "expenses", "promotions", "reviews", "site_content"];
-        const dump: Record<string, unknown[]> = {};
-        for (const t of tables) {
-          dump[t] = db.prepare(`SELECT * FROM ${t}`).all();
-        }
-        return NextResponse.json({ exportedAt: new Date().toISOString(), tables: dump });
-      }
-
       default:
         return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 });
     }
@@ -559,6 +565,6 @@ export async function POST(req: NextRequest) {
     if (err instanceof BookingError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: err.status });
     }
-    return NextResponse.json({ error: err instanceof Error ? err.message : "Server error" }, { status: 500 });
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
 }

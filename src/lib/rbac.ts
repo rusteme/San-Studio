@@ -1,3 +1,4 @@
+import { getDb } from "./db";
 import { cookies } from "next/headers";
 import { NextRequest } from "next/server";
 import { AppRole, SessionPayload, verifySessionToken } from "./security";
@@ -93,13 +94,13 @@ export async function getAdminSessionFromCookies(): Promise<SessionPayload | nul
   const store = await cookies();
   const token = store.get(ADMIN_COOKIE_NAME)?.value;
   const session = verifySessionToken(token);
-  if (!session || session.role === "customer") return null;
+  if (!session || session.role === "customer" || !getDb().prepare("SELECT id FROM users WHERE id=? AND role=? AND is_active=1").get(session.userId,session.role)) return null;
   return session;
 }
 
 export function getAdminSessionFromRequest(req: NextRequest): SessionPayload | null {
   const token = req.cookies.get(ADMIN_COOKIE_NAME)?.value;
   const session = verifySessionToken(token);
-  if (!session || session.role === "customer") return null;
+  if (!session || session.role === "customer" || !getDb().prepare("SELECT id FROM users WHERE id=? AND role=? AND is_active=1").get(session.userId,session.role)) return null;
   return session;
 }

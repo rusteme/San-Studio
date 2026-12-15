@@ -13,10 +13,40 @@
   },
   "durable_objects": {
     "bindings": [
-      { "name": "STUDIO", "class_name": "Studio" }
+      {
+        "name": "STUDIO",
+        "class_name": "Studio"
+      }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["Studio"] }
-  ]
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "Studio"
+      ]
+    }
+  ],
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "r2_buckets": [
+    {
+      "binding": "BACKUPS",
+      "bucket_name": "san-studio-backups"
+    }
+  ],
+  "previews": {
+    "durable_objects": {
+      "bindings": [
+        {
+          "name": "STUDIO",
+          "class_name": "Studio"
+        }
+      ]
+    },
+    "vars": {
+      "SAN_PREVIEW": "isolated"
+    }
+  }
 }

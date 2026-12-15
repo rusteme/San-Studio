@@ -31,9 +31,9 @@ export function getIntegrationState(provider: IntegrationProvider): IntegrationS
   }
 
   if (provider === "telegram") {
-    const token = config.botToken || process.env.TELEGRAM_BOT_TOKEN || "";
-    const chatId = config.adminChatId || process.env.TELEGRAM_ADMIN_CHAT_ID || "";
-    const configured = Boolean(token && chatId);
+    const token = process.env.TELEGRAM_BOT_TOKEN || "";
+    const chatId = process.env.TELEGRAM_ADMIN_CHAT_ID || "";
+    const configured = Boolean(token && chatId && process.env.TELEGRAM_WEBHOOK_SECRET);
     return {
       provider,
       isEnabled: Boolean(row?.is_enabled) || configured,
@@ -55,10 +55,7 @@ export function getIntegrationState(provider: IntegrationProvider): IntegrationS
   }
 
   if (provider === "google_calendar") {
-    const calRow = db.prepare("SELECT value_kk FROM site_content WHERE key = 'google_calendar_id'").get() as
-      | { value_kk: string }
-      | undefined;
-    const calId = calRow?.value_kk || process.env.GOOGLE_CALENDAR_ID || "";
+    const calId = process.env.GOOGLE_CALENDAR_ID || "";
     const hasServiceAccount = Boolean(process.env.GOOGLE_CLIENT_EMAIL && process.env.GOOGLE_PRIVATE_KEY);
     const configured = Boolean(calId && hasServiceAccount);
     return {
@@ -70,10 +67,7 @@ export function getIntegrationState(provider: IntegrationProvider): IntegrationS
   }
 
   if (provider === "google_sheets") {
-    const sheetRow = db.prepare("SELECT value_kk FROM site_content WHERE key = 'google_sheet_id'").get() as
-      | { value_kk: string }
-      | undefined;
-    const sheetId = sheetRow?.value_kk || process.env.GOOGLE_SHEET_ID || "";
+    const sheetId = process.env.GOOGLE_SHEET_ID || "";
     const hasServiceAccount = Boolean(process.env.GOOGLE_CLIENT_EMAIL && process.env.GOOGLE_PRIVATE_KEY);
     const configured = Boolean(sheetId && hasServiceAccount);
     return {
@@ -136,13 +130,8 @@ function logNotification(params: {
 }
 
 export async function sendTelegramAdminAlert(subject: string, text: string): Promise<{ sent: boolean; status: string }> {
-  const db = getDb();
-  const row = db.prepare("SELECT config_json FROM integrations WHERE provider = 'telegram'").get() as
-    | { config_json: string }
-    | undefined;
-  const cfg = row?.config_json ? JSON.parse(row.config_json) : {};
-  const token = cfg.botToken || process.env.TELEGRAM_BOT_TOKEN || "";
-  const chatId = cfg.adminChatId || process.env.TELEGRAM_ADMIN_CHAT_ID || "";
+  const token = process.env.TELEGRAM_BOT_TOKEN || "";
+  const chatId = process.env.TELEGRAM_ADMIN_CHAT_ID || "";
 
   if (!token || !chatId) {
     logNotification({
@@ -161,7 +150,7 @@ export async function sendTelegramAdminAlert(subject: string, text: string): Pro
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, text: `${subject}\n\n${text}`, parse_mode: "HTML" }),
+      body: JSON.stringify({ chat_id: chatId, text: `${subject}\n\n${text}` }),
     });
     const data = (await res.json()) as { ok?: boolean; result?: { message_id?: number }; description?: string };
     if (!res.ok || !data.ok) {
@@ -186,8 +175,8 @@ export async function sendTelegramAdminAlert(subject: string, text: string): Pro
       externalId: String(data.result?.message_id || ""),
     });
     return { sent: true, status: "sent" };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Network error";
+  } catch {
+    const message = "Network error";
     logNotification({
       recipientType: "admin",
       recipientRef: chatId,
@@ -261,8 +250,8 @@ export async function sendWhatsAppBusinessMessage(toPhone: string, text: string)
       externalId: data.messages?.[0]?.id,
     });
     return { sent: true, status: "sent" };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "Network error";
+  } catch {
+    const msg = "Network error";
     logNotification({
       recipientType: "customer",
       recipientRef: toPhone,
