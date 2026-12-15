@@ -13,6 +13,7 @@ export interface StudioDatabase {
 }
 
 export interface StudioStorage {
+  backups?: { put(key:string,data:string):Promise<unknown> };
   db: StudioDatabase;
   transaction<T>(fn: () => T): T;
 }

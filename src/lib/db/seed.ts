@@ -29,7 +29,8 @@ export function ensureBootstrapped(): void {
 
 export function seedSystemDefaults(): void {
   runInTransaction((db) => {
-    const defaultPass = process.env.ADMIN_DEFAULT_PASSWORD || "SanStudio2026!";
+    const defaultPass = process.env.ADMIN_DEFAULT_PASSWORD || newId();
+    if((process.env.NODE_ENV==="production"||globalThis.getSanStudioStorage) && (process.env.ADMIN_DEFAULT_PASSWORD?.length||0)<16) throw Error("Admin password missing");
     const staffAccounts = [
       { id: "usr-owner-1", email: "sarsembaeeva@gmail.com", phone: "+77074042006", role: "owner", name: "Sarsembaeeva (SAN STUDIO)" },
       { id: "usr-admin-1", email: "admin@sanstudio.kz", phone: "+77001110002", role: "administrator", name: "Әкімші (Admin)" },
@@ -39,7 +40,7 @@ export function seedSystemDefaults(): void {
       db.prepare(
         `INSERT OR IGNORE INTO users (id, email, phone, password_hash, role, is_active)
          VALUES (?, ?, ?, ?, ?, 1)`
-      ).run(acc.id, acc.email, acc.phone, hashPassword(defaultPass), acc.role);
+      ).run(acc.id, acc.email, acc.phone, hashPassword(acc.role==="owner"?defaultPass:newId()), acc.role);
 
       db.prepare(
         `INSERT OR IGNORE INTO profiles (user_id, full_name, preferred_locale)

@@ -2,10 +2,13 @@ import crypto from "node:crypto";
 
 export type AppRole = "owner" | "administrator" | "specialist" | "accountant" | "customer";
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
-    : "san-studio-local-dev-secret-change-in-production-2026";
+let localSecret:string|undefined;
+function sessionKey() {
+  const key=process.env.SESSION_SECRET;
+  if(key && key.length>=32) return key;
+  if(process.env.NODE_ENV==="production" || globalThis.getSanStudioStorage) throw new Error("Session key missing");
+  return localSecret??=crypto.randomBytes(32).toString("hex");
+}
 
 export interface SessionPayload {
   userId: string;
@@ -32,7 +35,7 @@ export function verifyPassword(password: string, stored: string): boolean {
 }
 
 export function hashSensitiveValue(value: string): string {
-  return crypto.createHash("sha256").update(`${SESSION_SECRET}:${value}`).digest("hex").slice(0, 24);
+  return crypto.createHash("sha256").update(`${sessionKey()}:${value}`).digest("hex").slice(0, 24);
 }
 
 export function signSessionToken(payload: Omit<SessionPayload, "exp">, ttlSeconds = 60 * 60 * 24 * 7): string {
@@ -41,7 +44,7 @@ export function signSessionToken(payload: Omit<SessionPayload, "exp">, ttlSecond
     exp: Math.floor(Date.now() / 1000) + ttlSeconds,
   };
   const encoded = Buffer.from(JSON.stringify(fullPayload)).toString("base64url");
-  const sig = crypto.createHmac("sha256", SESSION_SECRET).update(encoded).digest("base64url");
+  const sig = crypto.createHmac("sha256", sessionKey()).update(encoded).digest("base64url");
   return `${encoded}.${sig}`;
 }
 
@@ -50,7 +53,7 @@ export function verifySessionToken(token: string | undefined | null): SessionPay
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
-  const expectedSig = crypto.createHmac("sha256", SESSION_SECRET).update(encoded).digest("base64url");
+  const expectedSig = crypto.createHmac("sha256", sessionKey()).update(encoded).digest("base64url");
   const sigBuf = Buffer.from(sig);
   const expBuf = Buffer.from(expectedSig);
   if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {

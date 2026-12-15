@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
 
     await sendTelegramAdminAlert(
       "✨ Жаңа жазылу / Новая запись",
-      `Код: <b>${result.bookingCode}</b>\nКлиент: ${parsed.data.customerName} (${parsed.data.customerPhone})\nКүні/Уақыты: ${result.date} ${result.startTime}–${result.endTime} (Asia/Almaty)\nСома: ${result.totalKzt} ₸`
+      `Код: ${result.bookingCode}\nКүні/Уақыты: ${result.date} ${result.startTime}–${result.endTime} (Asia/Almaty)\nСома: ${result.totalKzt} ₸`
     );
 
     return NextResponse.json({ ...result, waUrl }, { status: 201 });

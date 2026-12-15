@@ -136,13 +136,8 @@ function logNotification(params: {
 }
 
 export async function sendTelegramAdminAlert(subject: string, text: string): Promise<{ sent: boolean; status: string }> {
-  const db = getDb();
-  const row = db.prepare("SELECT config_json FROM integrations WHERE provider = 'telegram'").get() as
-    | { config_json: string }
-    | undefined;
-  const cfg = row?.config_json ? JSON.parse(row.config_json) : {};
-  const token = cfg.botToken || process.env.TELEGRAM_BOT_TOKEN || "";
-  const chatId = cfg.adminChatId || process.env.TELEGRAM_ADMIN_CHAT_ID || "";
+  const token = process.env.TELEGRAM_BOT_TOKEN || "";
+  const chatId = process.env.TELEGRAM_ADMIN_CHAT_ID || "";
 
   if (!token || !chatId) {
     logNotification({
@@ -161,7 +156,7 @@ export async function sendTelegramAdminAlert(subject: string, text: string): Pro
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, text: `${subject}\n\n${text}`, parse_mode: "HTML" }),
+      body: JSON.stringify({ chat_id: chatId, text: `${subject}\n\n${text}` }),
     });
     const data = (await res.json()) as { ok?: boolean; result?: { message_id?: number }; description?: string };
     if (!res.ok || !data.ok) {

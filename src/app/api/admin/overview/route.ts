@@ -7,7 +7,7 @@ import { todayAlmatyDate } from "@/lib/timezone";
 export const dynamic = "force-dynamic";
 
 function escapeCsvCell(val: unknown): string {
-  const str = String(val ?? "");
+  const str = String(val ?? "").replace(/^(?=\s*[=+@-])/,"'");
   return `"${str.replace(/"/g, '""')}"`;
 }
 
@@ -24,11 +24,11 @@ export async function GET(req: NextRequest) {
 
   // Revenue strictly calculated ONLY from confirmed payments
   const confirmedRevRow = db
-    .prepare("SELECT COALESCE(SUM(amount_kzt), 0) as total, COUNT(*) as cnt FROM payments WHERE status = 'confirmed'")
+    .prepare("SELECT COALESCE(SUM(amount_kzt), 0) as total, COUNT(*) as cnt FROM payments WHERE is_demo=0 AND status = 'confirmed'")
     .get() as { total: number; cnt: number };
 
   const expenseRow = db
-    .prepare("SELECT COALESCE(SUM(amount_kzt), 0) as total FROM expenses")
+    .prepare("SELECT COALESCE(SUM(amount_kzt), 0) as total FROM expenses WHERE is_demo=0")
     .get() as { total: number };
 
   const revenueKzt = confirmedRevRow.total;
@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
        FROM payments p
        JOIN appointments a ON a.id = p.appointment_id
        JOIN services s ON s.id = a.primary_service_id
-       WHERE p.status = 'confirmed'
+       WHERE p.is_demo=0 AND a.is_demo=0 AND p.status = 'confirmed'
        GROUP BY s.id
        ORDER BY revenue_kzt DESC`
     )
@@ -56,7 +56,7 @@ export async function GET(req: NextRequest) {
        FROM payments p
        JOIN appointments a ON a.id = p.appointment_id
        JOIN staff st ON st.id = a.staff_id
-       WHERE p.status = 'confirmed'
+       WHERE p.is_demo=0 AND a.is_demo=0 AND p.status = 'confirmed'
        GROUP BY st.id
        ORDER BY revenue_kzt DESC`
     )
@@ -67,7 +67,7 @@ export async function GET(req: NextRequest) {
     .prepare(
       `SELECT customer_id, COUNT(*) as visits
        FROM appointments
-       WHERE status != 'cancelled'
+       WHERE is_demo=0 AND status != 'cancelled'
        GROUP BY customer_id`
     )
     .all() as Array<{ customer_id: string; visits: number }>;
@@ -94,7 +94,7 @@ export async function GET(req: NextRequest) {
          LEFT JOIN appointments a ON a.id = p.appointment_id
          LEFT JOIN services s ON s.id = a.primary_service_id
          LEFT JOIN staff st ON st.id = a.staff_id
-         ORDER BY p.created_at DESC`
+         WHERE p.is_demo=0 ORDER BY p.created_at DESC`
       )
       .all() as Array<Record<string, unknown>>;
 
@@ -171,18 +171,15 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const totalAppointments = (db.prepare("SELECT COUNT(*) as c FROM appointments").get() as { c: number }).c;
-  const activeCustomers = (db.prepare("SELECT COUNT(*) as c FROM customers").get() as { c: number }).c;
-  const pendingAppointments = (db.prepare("SELECT COUNT(*) as c FROM appointments WHERE status = 'pending'").get() as { c: number }).c;
-  const lowStockCount = (db.prepare("SELECT COUNT(*) as c FROM inventory WHERE quantity <= min_threshold").get() as { c: number }).c;
+  const totalAppointments = (db.prepare("SELECT COUNT(*) as c FROM appointments WHERE is_demo=0").get() as { c: number }).c;
+  const activeCustomers = (db.prepare("SELECT COUNT(*) as c FROM customers WHERE is_demo=0").get() as { c: number }).c;
+  const pendingAppointments = (db.prepare("SELECT COUNT(*) as c FROM appointments WHERE is_demo=0 AND status = 'pending'").get() as { c: number }).c;
+  const lowStockCount = (db.prepare("SELECT COUNT(*) as c FROM inventory WHERE is_demo=0 AND quantity <= min_threshold").get() as { c: number }).c;
 
+  const finance=canReadModule(session.role,"finance");
   return NextResponse.json({
     kpis: {
-      revenueKzt,
-      expensesKzt,
-      netProfitKzt,
-      averageCheckKzt,
-      confirmedPaymentsCount: confirmedRevRow.cnt,
+      ...(finance?{revenueKzt,expensesKzt,netProfitKzt,averageCheckKzt,confirmedPaymentsCount:confirmedRevRow.cnt}:{}),
       totalAppointments,
       pendingAppointments,
       activeCustomers,
@@ -190,8 +187,8 @@ export async function GET(req: NextRequest) {
       returningCustomersCount,
       lowStockCount,
     },
-    revenueByService,
-    revenueBySpecialist,
+    revenueByService:finance?revenueByService:[],
+    revenueBySpecialist:finance?revenueBySpecialist:[],
     demoStats: getDemoStats(),
   });
 }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { Operations } from "./Operations";
 import { CalendarBoard } from "./CalendarBoard";
 import {
   BarChart3,
@@ -299,15 +300,15 @@ export function AdminShell() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-2xl bg-[#292522] p-5 text-[#FAF7F2]">
               <p className="text-xs text-[#C69C88]">Расталған кіріс</p>
-              <p className="font-serif-display tabular-nums mt-1 text-3xl font-bold">{formatKzt(overview.kpis.revenueKzt)}</p>
+              <p className="font-serif-display tabular-nums mt-1 text-3xl font-bold">{allowedModules.includes("finance")?formatKzt(overview.kpis.revenueKzt):"—"}</p>
             </div>
             <div className="rounded-2xl border border-[#E8D9CA] bg-white p-5">
               <p className="text-xs text-[#A99B89]">Таза пайда</p>
-              <p className="font-serif-display tabular-nums mt-1 text-3xl font-bold">{formatKzt(overview.kpis.netProfitKzt)}</p>
+              <p className="font-serif-display tabular-nums mt-1 text-3xl font-bold">{allowedModules.includes("finance")?formatKzt(overview.kpis.netProfitKzt):"—"}</p>
             </div>
             <div className="rounded-2xl border border-[#E8D9CA] bg-white p-5">
               <p className="text-xs text-[#A99B89]">Орташа чек</p>
-              <p className="font-serif-display tabular-nums mt-1 text-3xl font-bold">{formatKzt(overview.kpis.averageCheckKzt)}</p>
+              <p className="font-serif-display tabular-nums mt-1 text-3xl font-bold">{allowedModules.includes("finance")?formatKzt(overview.kpis.averageCheckKzt):"—"}</p>
             </div>
             <div className="rounded-2xl border border-[#E8D9CA] bg-white p-5">
               <p className="text-xs text-[#A99B89]">Жазылулар</p>
@@ -693,25 +694,24 @@ export function AdminShell() {
 
         {activeMod === "finance" && overview && (
           <div className="space-y-5">
+            <Operations mode="finance"/><strong>Барлық кезең</strong>
             <div className="flex flex-wrap justify-between gap-3">
               <div className="flex gap-4 text-xs">
                 <span>
-                  Кіріс: <strong>{formatKzt(overview.kpis.revenueKzt)}</strong>
+                  Кіріс: <strong>{allowedModules.includes("finance")?formatKzt(overview.kpis.revenueKzt):"—"}</strong>
                 </span>
                 <span>
-                  Шығыс: <strong>{formatKzt(overview.kpis.expensesKzt)}</strong>
+                  Шығыс: <strong>{allowedModules.includes("finance")?formatKzt(overview.kpis.expensesKzt):"—"}</strong>
                 </span>
                 <span>
-                  Таза пайда: <strong>{formatKzt(overview.kpis.netProfitKzt)}</strong>
+                  Таза пайда: <strong>{allowedModules.includes("finance")?formatKzt(overview.kpis.netProfitKzt):"—"}</strong>
                 </span>
               </div>
               <div className="flex gap-2">
                 <a href="/api/admin/overview?export=csv" className="inline-flex items-center gap-1 rounded-full border px-4 py-2 text-xs">
                   <Download className="h-3.5 w-3.5" /> CSV
                 </a>
-                <a href="/api/admin/overview?export=xls" className="inline-flex items-center gap-1 rounded-full bg-[#292522] px-4 py-2 text-xs text-white">
-                  <Download className="h-3.5 w-3.5" /> Excel (.xls)
-                </a>
+
               </div>
             </div>
             <form
@@ -833,6 +833,7 @@ export function AdminShell() {
         {/* OWNER GOOGLE CALENDAR & GOOGLE SHEETS + WHATSAPP/TELEGRAM */}
         {activeMod === "integrations" && (
           <div className="space-y-5">
+            <Operations mode="sync"/>
             <div className="rounded-2xl border border-[#C69C88] bg-[#F3EBE2] p-4 text-xs text-[#292522]">
               <strong>Ескерту:</strong> Google аккаунт / Service Account тек бизнес иесінің <strong>Google Calendar</strong> және{" "}
               <strong>Google Sheets</strong> интеграциясын бастапқы баптауы үшін қажет. Клиенттерге ешқандай аккаунт пен кіру қажет емес.
@@ -891,23 +892,7 @@ export function AdminShell() {
               >
                 Демо деректерді қалпына келтіру
               </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const data = await postAction({ module: "settings", action: "backup.export" }, "Backup дайын");
-                  if (data) {
-                    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement("a");
-                    a.href = url;
-                    a.download = `san-studio-backup-${todayAlmatyDate()}.json`;
-                    a.click();
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#292522] px-5 py-2 text-xs font-semibold text-white"
-              >
-                <Download className="h-3.5 w-3.5" /> JSON Backup жүктеу
-              </button>
+              <Operations mode="backup"/>
             </div>
           </div>
         )}

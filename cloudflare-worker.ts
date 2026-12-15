@@ -6,6 +6,7 @@ import { initSchema, type StudioStorage } from "./src/lib/db";
 import next from "./.open-next/worker.js";
 
 interface Env {
+  BACKUPS?: StudioStorage["backups"];
   STUDIO: DurableObjectNamespace;
   ADMIN_DEFAULT_PASSWORD?: string;
   SESSION_SECRET?: string;
@@ -28,6 +29,7 @@ export class Studio {
     const storage = state.storage;
     const sql = storage.sql;
     this.storage = {
+      backups: env.BACKUPS,
       db: {
         exec(query) {
           sql.exec(query).toArray();
