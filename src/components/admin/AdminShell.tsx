@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { CalendarBoard } from "./CalendarBoard";
 import {
   BarChart3,
   Calendar,
@@ -223,10 +224,7 @@ export function AdminShell() {
               Кіру / Войти
             </button>
           </form>
-          <div className="mt-5 rounded-2xl bg-[#F3EBE2] p-3 text-[11px] text-[#292522]/80">
-            <p className="font-semibold">Бастапқы кіру деректері:</p>
-            <p>sarsembaeeva@gmail.com / SanStudio2026!</p>
-          </div>
+          
         </div>
       </main>
     );
@@ -320,6 +318,7 @@ export function AdminShell() {
           </div>
         )}
 
+        {activeMod === "calendar" && <div className="mb-6"><CalendarBoard staff={(resourceData.calendar as { staff?: Array<{id:string;full_name:string}> })?.staff || []}/></div>}
         {/* SMART CALENDAR CONTROLS (Interval 15/30, Buffer, Manual Block, Holidays) */}
         {activeMod === "calendar" && (
           <div className="space-y-6">
