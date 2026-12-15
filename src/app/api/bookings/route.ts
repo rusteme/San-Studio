@@ -30,7 +30,7 @@ const bookingSchema = z.object({
 
 export async function POST(req: NextRequest) {
   ensureBootstrapped();
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0] || "local";
+  const ip = req.headers.get("cf-connecting-ip") || "local";
   const rate = checkRateLimit(`booking:${ip}`, 15, 60_000);
   if (!rate.allowed) {
     return NextResponse.json(

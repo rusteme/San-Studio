@@ -4,14 +4,13 @@
   "private": true,
   "scripts": {
     "dev": "next dev --turbopack",
-    "build": "npm audit --audit-level=critical || npm audit --omit=dev --audit-level=critical",
+    "build": "npm test && next build && opennextjs-cloudflare build --skipNextBuild",
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/platform.test.ts tests/operations.test.ts",
-    "build:cloudflare": "opennextjs-cloudflare build",
-    "deploy:cloudflare": "opennextjs-cloudflare deploy",
-    "postbuild": "npm test && npm run typecheck"
+    "build:cloudflare": "npm run build",
+    "deploy:cloudflare": "opennextjs-cloudflare deploy"
   },
   "dependencies": {
     "@fontsource/cormorant-garamond": "^5.3.1",
@@ -21,7 +20,7 @@
     "next": "^15.3.3",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "zod": "^3.25.49"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "4.20260702.1",
@@ -35,5 +34,13 @@
     "tsx": "^4.23.15",
     "typescript": "^5.8.3",
     "wrangler": "4.173.1"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "8.5.34"
+    },
+    "@node-minify/terser": {
+      "terser": "5.51.4"
+    }
   }
 }

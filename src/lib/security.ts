@@ -83,6 +83,10 @@ const rateBuckets = new Map<string, number[]>();
 
 export function checkRateLimit(key: string, maxRequests: number, windowMs: number): { allowed: boolean; retryAfterSec: number } {
   const now = Date.now();
+  if(rateBuckets.size>=4096) {
+    for(const [id,times] of rateBuckets) if((times.at(-1)||0)<now-600000)rateBuckets.delete(id);
+    if(rateBuckets.size>=4096&&!rateBuckets.has(key))return {allowed:false,retryAfterSec:60};
+  }
   const cutoff = now - windowMs;
   const timestamps = (rateBuckets.get(key) || []).filter((t) => t > cutoff);
   if (timestamps.length >= maxRequests) {

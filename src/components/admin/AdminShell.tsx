@@ -58,7 +58,7 @@ export function AdminShell() {
   const [allowedModules, setAllowedModules] = useState<AdminModule[]>([]);
   const [activeMod, setActiveMod] = useState<AdminModule>("calendar");
 
-  const [email, setEmail] = useState("sarsembaeeva@gmail.com");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
 
