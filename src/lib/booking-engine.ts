@@ -49,28 +49,33 @@ export interface StaffDayConstraints {
   busy: Array<{ startMs: number; endMs: number }>;
 }
 
-export function getStudioSchedulingSettings(): { intervalMinutes: 15 | 30; prepBufferMinutes: number } {
-  const db = getDb();
-  const intervalRow = db.prepare("SELECT value_kk FROM site_content WHERE key = 'slot_interval_minutes'").get() as
-    | { value_kk: string }
-    | undefined;
-  const bufferRow = db.prepare("SELECT value_kk FROM site_content WHERE key = 'prep_buffer_minutes'").get() as
-    | { value_kk: string }
-    | undefined;
+export async function getStudioSchedulingSettings(): Promise<{ intervalMinutes: 15 | 30; prepBufferMinutes: number }> {
+  const db = await getDb();
+  const intervalRow = await db.get<{ value_kk: string }>(
+    "SELECT value_kk FROM site_content WHERE key = 'slot_interval_minutes'"
+  );
+  const bufferRow = await db.get<{ value_kk: string }>(
+    "SELECT value_kk FROM site_content WHERE key = 'prep_buffer_minutes'"
+  );
 
   const intervalMinutes = intervalRow?.value_kk === "15" ? 15 : 30;
   const prepBufferMinutes = Math.max(0, Math.min(60, Number(bufferRow?.value_kk || "10") || 0));
   return { intervalMinutes, prepBufferMinutes };
 }
 
-export function getStaffDayConstraints(staffId: string, dateStr: string, excludeAppointmentId?: string): StaffDayConstraints {
-  const db = getDb();
-  const { intervalMinutes, prepBufferMinutes } = getStudioSchedulingSettings();
+export async function getStaffDayConstraints(
+  staffId: string,
+  dateStr: string,
+  excludeAppointmentId?: string
+): Promise<StaffDayConstraints> {
+  const db = await getDb();
+  const { intervalMinutes, prepBufferMinutes } = await getStudioSchedulingSettings();
 
   // Check holidays first
-  const holiday = db
-    .prepare("SELECT title_kk, title_ru FROM holidays WHERE holiday_date = ? AND is_active = 1 LIMIT 1")
-    .get(dateStr) as { title_kk: string; title_ru: string } | undefined;
+  const holiday = await db.get<{ title_kk: string; title_ru: string }>(
+    "SELECT title_kk, title_ru FROM holidays WHERE holiday_date = ? AND is_active = 1 LIMIT 1",
+    dateStr
+  );
 
   if (holiday) {
     return {
@@ -91,26 +96,27 @@ export function getStaffDayConstraints(staffId: string, dateStr: string, exclude
   const sampleUtc = almatyLocalToUtcIso(dateStr, "12:00");
   const { dayOfWeek } = utcIsoToAlmatyParts(sampleUtc);
 
-  const staffRow = db
-    .prepare(
-      `SELECT st.id, b.open_time, b.close_time
-       FROM staff st
-       JOIN branches b ON b.id = st.branch_id
-       WHERE st.id = ?`
-    )
-    .get(staffId) as { id: string; open_time: string; close_time: string } | undefined;
+  const staffRow = await db.get<{ id: string; open_time: string; close_time: string }>(
+    `SELECT st.id, b.open_time, b.close_time
+     FROM staff st
+     JOIN branches b ON b.id = st.branch_id
+     WHERE st.id = ?`,
+    staffId
+  );
 
-  const specificSchedule = db
-    .prepare("SELECT * FROM staff_schedules WHERE staff_id = ? AND specific_date = ? LIMIT 1")
-    .get(staffId, dateStr) as
-    | { is_working: number; is_day_off: number; start_time: string; end_time: string }
-    | undefined;
+  const specificSchedule = await db.get<{
+    is_working: number;
+    is_day_off: number;
+    start_time: string;
+    end_time: string;
+  }>("SELECT * FROM staff_schedules WHERE staff_id = ? AND specific_date = ? LIMIT 1", staffId, dateStr);
 
-  const weeklySchedule = db
-    .prepare("SELECT * FROM staff_schedules WHERE staff_id = ? AND day_of_week = ? AND specific_date IS NULL LIMIT 1")
-    .get(staffId, dayOfWeek) as
-    | { is_working: number; is_day_off: number; start_time: string; end_time: string }
-    | undefined;
+  const weeklySchedule = await db.get<{
+    is_working: number;
+    is_day_off: number;
+    start_time: string;
+    end_time: string;
+  }>("SELECT * FROM staff_schedules WHERE staff_id = ? AND day_of_week = ? AND specific_date IS NULL LIMIT 1", staffId, dayOfWeek);
 
   const sched = specificSchedule || weeklySchedule;
   if (!sched || sched.is_working === 0 || sched.is_day_off === 1) {
@@ -132,30 +138,34 @@ export function getStaffDayConstraints(staffId: string, dateStr: string, exclude
   const workStartMin = Math.max(branchOpenMin, timeToMinutes(sched.start_time));
   const workEndMin = Math.min(branchCloseMin, timeToMinutes(sched.end_time));
 
-  const breakRows = db
-    .prepare(
-      `SELECT start_time, end_time FROM staff_breaks
-       WHERE staff_id = ?
-         AND (specific_date = ? OR (specific_date IS NULL AND (day_of_week = ? OR day_of_week IS NULL)))`
-    )
-    .all(staffId, dateStr, dayOfWeek) as Array<{ start_time: string; end_time: string }>;
+  const breakRows = await db.all<{ start_time: string; end_time: string }>(
+    `SELECT start_time, end_time FROM staff_breaks
+     WHERE staff_id = ?
+       AND (specific_date = ? OR (specific_date IS NULL AND (day_of_week = ? OR day_of_week IS NULL)))`,
+    staffId,
+    dateStr,
+    dayOfWeek
+  );
 
-  const manualBlockRows = db
-    .prepare("SELECT start_time, end_time FROM blocked_slots WHERE staff_id = ? AND block_date = ?")
-    .all(staffId, dateStr) as Array<{ start_time: string; end_time: string }>;
+  const manualBlockRows = await db.all<{ start_time: string; end_time: string }>(
+    "SELECT start_time, end_time FROM blocked_slots WHERE staff_id = ? AND block_date = ?",
+    staffId,
+    dateStr
+  );
 
   const dayStartIso = almatyLocalToUtcIso(dateStr, "00:00");
   const dayEndIso = almatyLocalToUtcIso(dateStr, "23:59");
 
-  const aptRows = db
-    .prepare(
-      `SELECT id, start_at, end_at FROM appointments
-       WHERE staff_id = ?
-         AND status IN ('pending', 'confirmed', 'rescheduled')
-         AND start_at < ?
-         AND end_at > ?`
-    )
-    .all(staffId, dayEndIso, dayStartIso) as Array<{ id: string; start_at: string; end_at: string }>;
+  const aptRows = await db.all<{ id: string; start_at: string; end_at: string }>(
+    `SELECT id, start_at, end_at FROM appointments
+     WHERE staff_id = ?
+       AND status IN ('pending', 'confirmed', 'rescheduled')
+       AND start_at < ?
+       AND end_at > ?`,
+    staffId,
+    dayEndIso,
+    dayStartIso
+  );
 
   return {
     isWorking: workEndMin > workStartMin,
@@ -182,12 +192,12 @@ export function getStaffDayConstraints(staffId: string, dateStr: string, exclude
   };
 }
 
-export function getSmartDayCalendar(params: {
+export async function getSmartDayCalendar(params: {
   staffId: string;
   date: string;
   durationMinutes: number;
   excludeAppointmentId?: string;
-}): {
+}): Promise<{
   dayStatus: "working" | "day_off" | "holiday";
   holidayTitleKk?: string;
   holidayTitleRu?: string;
@@ -195,14 +205,15 @@ export function getSmartDayCalendar(params: {
   prepBufferMinutes: number;
   allSlots: SmartSlot[];
   freeSlots: SlotOption[];
-} {
+}> {
   const { staffId, date, durationMinutes, excludeAppointmentId } = params;
-  const db = getDb();
-  const { intervalMinutes, prepBufferMinutes } = getStudioSchedulingSettings();
+  const db = await getDb();
+  const { intervalMinutes, prepBufferMinutes } = await getStudioSchedulingSettings();
 
-  const staff = db.prepare("SELECT id, is_active FROM staff WHERE id = ?").get(staffId) as
-    | { id: string; is_active: number }
-    | undefined;
+  const staff = await db.get<{ id: string; is_active: number }>(
+    "SELECT id, is_active FROM staff WHERE id = ?",
+    staffId
+  );
   if (!staff || staff.is_active !== 1) {
     return {
       dayStatus: "day_off",
@@ -213,7 +224,7 @@ export function getSmartDayCalendar(params: {
     };
   }
 
-  const constraints = getStaffDayConstraints(staffId, date, excludeAppointmentId);
+  const constraints = await getStaffDayConstraints(staffId, date, excludeAppointmentId);
   if (!constraints.isWorking) {
     return {
       dayStatus: constraints.dayStatus,
@@ -284,14 +295,14 @@ export function getSmartDayCalendar(params: {
   };
 }
 
-export function getAvailableSlots(params: {
+export async function getAvailableSlots(params: {
   staffId: string;
   date: string;
   durationMinutes: number;
   stepMinutes?: number;
   excludeAppointmentId?: string;
-}): SlotOption[] {
-  return getSmartDayCalendar(params).freeSlots;
+}): Promise<SlotOption[]> {
+  return (await getSmartDayCalendar(params)).freeSlots;
 }
 
 function addDays(dateStr: string, days: number): string {
@@ -299,16 +310,16 @@ function addDays(dateStr: string, days: number): string {
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
-export function getBusySlotAlternatives(params: {
+export async function getBusySlotAlternatives(params: {
   staffId: string;
   date: string;
   durationMinutes: number;
   preferredTime?: string;
 }) {
   const { staffId, date, durationMinutes, preferredTime } = params;
-  const db = getDb();
+  const db = await getDb();
 
-  const current = getSmartDayCalendar({ staffId, date, durationMinutes });
+  const current = await getSmartDayCalendar({ staffId, date, durationMinutes });
   let sameDayNearest = current.freeSlots;
 
   if (preferredTime && /^\d{2}:\d{2}$/.test(preferredTime)) {
@@ -325,20 +336,21 @@ export function getBusySlotAlternatives(params: {
   const baseDate = date < todayAlmatyDate() ? todayAlmatyDate() : date;
   for (let offset = 1; offset <= 10 && nextAvailableDays.length < 3; offset++) {
     const d = addDays(baseDate, offset);
-    const daySlots = getSmartDayCalendar({ staffId, date: d, durationMinutes }).freeSlots;
+    const daySlots = (await getSmartDayCalendar({ staffId, date: d, durationMinutes })).freeSlots;
     if (daySlots.length > 0) {
       nextAvailableDays.push({ date: d, times: daySlots.slice(0, 4).map((s) => s.time) });
     }
   }
 
   // Other specialists available on the same date
-  const otherStaffRows = db
-    .prepare("SELECT id, full_name FROM staff WHERE is_active = 1 AND id != ?")
-    .all(staffId) as Array<{ id: string; full_name: string }>;
+  const otherStaffRows = await db.all<{ id: string; full_name: string }>(
+    "SELECT id, full_name FROM staff WHERE is_active = 1 AND id != ?",
+    staffId
+  );
 
   const otherSpecialists: Array<{ staffId: string; staffName: string; times: string[] }> = [];
   for (const sp of otherStaffRows) {
-    const slots = getSmartDayCalendar({ staffId: sp.id, date, durationMinutes }).freeSlots;
+    const slots = (await getSmartDayCalendar({ staffId: sp.id, date, durationMinutes })).freeSlots;
     if (slots.length > 0) {
       otherSpecialists.push({
         staffId: sp.id,
@@ -379,13 +391,13 @@ export interface CalculationResult {
   } | null;
 }
 
-export function calculateServicesAndSuggestPackage(params: {
+export async function calculateServicesAndSuggestPackage(params: {
   serviceId?: string;
   zoneIds?: string[];
   method?: "sugaring" | "wax" | "laser" | "skincare";
   promoCode?: string;
-}): CalculationResult {
-  const db = getDb();
+}): Promise<CalculationResult> {
+  const db = await getDb();
   const zoneIds = Array.from(new Set(params.zoneIds || []));
   let method = params.method || "sugaring";
 
@@ -394,24 +406,21 @@ export function calculateServicesAndSuggestPackage(params: {
   let totalDurationMinutes = 0;
 
   if (params.serviceId) {
-    const srv = db
-      .prepare(
-        `SELECT s.*, c.slug as category_slug
-         FROM services s
-         JOIN service_categories c ON c.id = s.category_id
-         WHERE s.id = ? AND s.is_active = 1`
-      )
-      .get(params.serviceId) as
-      | {
-          id: string;
-          category_slug: "sugaring" | "wax" | "laser" | "skincare";
-          name_kk: string;
-          name_ru: string;
-          price_kzt: number;
-          promo_price_kzt: number | null;
-          duration_minutes: number;
-        }
-      | undefined;
+    const srv = await db.get<{
+      id: string;
+      category_slug: "sugaring" | "wax" | "laser" | "skincare";
+      name_kk: string;
+      name_ru: string;
+      price_kzt: number;
+      promo_price_kzt: number | null;
+      duration_minutes: number;
+    }>(
+      `SELECT s.*, c.slug as category_slug
+       FROM services s
+       JOIN service_categories c ON c.id = s.category_id
+       WHERE s.id = ? AND s.is_active = 1`,
+      params.serviceId
+    );
 
     if (srv) {
       method = srv.category_slug;
@@ -442,11 +451,17 @@ export function calculateServicesAndSuggestPackage(params: {
             : "sugaring_price_kzt";
 
     for (const zId of zoneIds) {
-      const zone = db
-        .prepare(`SELECT id, code, name_kk, name_ru, duration_minutes, ${priceCol} as zone_price FROM body_zones WHERE id = ? AND is_active = 1`)
-        .get(zId) as
-        | { id: string; code: string; name_kk: string; name_ru: string; duration_minutes: number; zone_price: number }
-        | undefined;
+      const zone = await db.get<{
+        id: string;
+        code: string;
+        name_kk: string;
+        name_ru: string;
+        duration_minutes: number;
+        zone_price: number;
+      }>(
+        `SELECT id, code, name_kk, name_ru, duration_minutes, ${priceCol} as zone_price FROM body_zones WHERE id = ? AND is_active = 1`,
+        zId
+      );
       if (zone) {
         selectedZoneCodes.push(zone.code);
         subtotalKzt += zone.zone_price;
@@ -465,11 +480,11 @@ export function calculateServicesAndSuggestPackage(params: {
   let discountKzt = items.length >= 3 ? Math.round(subtotalKzt * 0.1) : 0;
 
   if (params.promoCode && params.promoCode.trim().length > 0) {
-    const promo = db
-      .prepare("SELECT * FROM promotions WHERE code = ? AND is_active = 1")
-      .get(params.promoCode.trim().toUpperCase()) as
-      | { discount_type: "percent" | "fixed"; discount_value: number; min_order_kzt: number }
-      | undefined;
+    const promo = await db.get<{
+      discount_type: "percent" | "fixed";
+      discount_value: number;
+      min_order_kzt: number;
+    }>("SELECT * FROM promotions WHERE code = ? AND is_active = 1", params.promoCode.trim().toUpperCase());
     if (promo && subtotalKzt >= promo.min_order_kzt) {
       const pDisc =
         promo.discount_type === "percent"
@@ -484,9 +499,7 @@ export function calculateServicesAndSuggestPackage(params: {
   // Suggest cheaper ready-made package if one covers selected zones or gives better value
   let suggestedPackage: CalculationResult["suggestedPackage"] = null;
   if (selectedZoneCodes.length >= 2) {
-    const packages = db
-      .prepare("SELECT * FROM packages WHERE method = ? AND is_active = 1")
-      .all(method) as Array<{
+    const packages = await db.all<{
       id: string;
       name_kk: string;
       name_ru: string;
@@ -494,7 +507,7 @@ export function calculateServicesAndSuggestPackage(params: {
       method: string;
       package_price_kzt: number;
       duration_minutes: number;
-    }>;
+    }>("SELECT * FROM packages WHERE method = ? AND is_active = 1", method);
 
     for (const pkg of packages) {
       const pkgZones = JSON.parse(pkg.zone_codes_json || "[]") as string[];
@@ -569,7 +582,7 @@ export interface BookingResult {
   status: string;
 }
 
-export function createBookingTransactional(input: CreateBookingInput): BookingResult {
+export async function createBookingTransactional(input: CreateBookingInput): Promise<BookingResult> {
   if (!input.consentAccepted) {
     throw new BookingError("Дербес деректерді өңдеуге келісім қажет / Требуется согласие на обработку данных", 400, "CONSENT_REQUIRED");
   }
@@ -584,44 +597,43 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
     throw new BookingError("Аты-жөніңізді енгізіңіз / Укажите имя", 400, "INVALID_NAME");
   }
 
-  return runInTransaction((db) => {
-    const service = db
-      .prepare(
-        `SELECT s.*, c.slug as category_slug, c.name_kk as category_name_kk, c.name_ru as category_name_ru
-         FROM services s
-         JOIN service_categories c ON c.id = s.category_id
-         WHERE s.id = ? AND s.is_active = 1`
-      )
-      .get(input.serviceId) as
-      | {
-          id: string;
-          category_slug: string;
-          category_name_kk: string;
-          category_name_ru: string;
-          name_kk: string;
-          name_ru: string;
-          price_kzt: number;
-          promo_price_kzt: number | null;
-          duration_minutes: number;
-        }
-      | undefined;
+  return runInTransaction(async (db) => {
+    const service = await db.get<{
+      id: string;
+      category_slug: string;
+      category_name_kk: string;
+      category_name_ru: string;
+      name_kk: string;
+      name_ru: string;
+      price_kzt: number;
+      promo_price_kzt: number | null;
+      duration_minutes: number;
+    }>(
+      `SELECT s.*, c.slug as category_slug, c.name_kk as category_name_kk, c.name_ru as category_name_ru
+       FROM services s
+       JOIN service_categories c ON c.id = s.category_id
+       WHERE s.id = ? AND s.is_active = 1`,
+      input.serviceId
+    );
 
     if (!service) {
       throw new BookingError("Қызмет табылмады / Услуга не найдена", 404, "SERVICE_NOT_FOUND");
     }
 
-    const staff = db
-      .prepare("SELECT id, branch_id, full_name, is_active FROM staff WHERE id = ? AND is_active = 1")
-      .get(input.staffId) as { id: string; branch_id: string; full_name: string; is_active: number } | undefined;
+    const staff = await db.get<{ id: string; branch_id: string; full_name: string; is_active: number }>(
+      "SELECT id, branch_id, full_name, is_active FROM staff WHERE id = ? AND is_active = 1",
+      input.staffId
+    );
 
     if (!staff) {
       throw new BookingError("Маман табылмады / Специалист не найден", 404, "STAFF_NOT_FOUND");
     }
 
     const branchId = input.branchId || staff.branch_id;
-    const branch = db.prepare("SELECT address_kk, address_ru FROM branches WHERE id = ?").get(branchId) as
-      | { address_kk: string; address_ru: string }
-      | undefined;
+    const branch = await db.get<{ address_kk: string; address_ru: string }>(
+      "SELECT address_kk, address_ru FROM branches WHERE id = ?",
+      branchId
+    );
 
     const zoneIds = Array.from(new Set(input.zoneIds || []));
     let subtotalKzt = 0;
@@ -636,9 +648,13 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
     }> = [];
 
     if (input.packageId) {
-      const pkg = db.prepare("SELECT * FROM packages WHERE id = ? AND is_active = 1").get(input.packageId) as
-        | { id: string; name_kk: string; name_ru: string; package_price_kzt: number; duration_minutes: number }
-        | undefined;
+      const pkg = await db.get<{
+        id: string;
+        name_kk: string;
+        name_ru: string;
+        package_price_kzt: number;
+        duration_minutes: number;
+      }>("SELECT * FROM packages WHERE id = ? AND is_active = 1", input.packageId);
       if (pkg) {
         subtotalKzt = pkg.package_price_kzt;
         totalDuration = pkg.duration_minutes;
@@ -664,9 +680,16 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
               : "sugaring_price_kzt";
 
       for (const zId of zoneIds) {
-        const zone = db
-          .prepare(`SELECT id, name_kk, name_ru, duration_minutes, ${priceCol} as zone_price FROM body_zones WHERE id = ? AND is_active = 1`)
-          .get(zId) as { id: string; name_kk: string; name_ru: string; duration_minutes: number; zone_price: number } | undefined;
+        const zone = await db.get<{
+          id: string;
+          name_kk: string;
+          name_ru: string;
+          duration_minutes: number;
+          zone_price: number;
+        }>(
+          `SELECT id, name_kk, name_ru, duration_minutes, ${priceCol} as zone_price FROM body_zones WHERE id = ? AND is_active = 1`,
+          zId
+        );
         if (zone) {
           subtotalKzt += zone.zone_price;
           totalDuration += zone.duration_minutes;
@@ -699,20 +722,19 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
     let discountKzt = !input.packageId && items.length >= 3 ? Math.round(subtotalKzt * 0.1) : 0;
 
     let appliedPromoCode: string | null = null;
+    let appliedPromoId: string | null = null;
     if (input.promoCode && input.promoCode.trim().length > 0) {
       const code = input.promoCode.trim().toUpperCase();
-      const promo = db.prepare("SELECT * FROM promotions WHERE code = ? AND is_active = 1").get(code) as
-        | {
-            id: string;
-            code: string;
-            discount_type: "percent" | "fixed";
-            discount_value: number;
-            min_order_kzt: number;
-            usage_limit: number | null;
-            used_count: number;
-            valid_until: string | null;
-          }
-        | undefined;
+      const promo = await db.get<{
+        id: string;
+        code: string;
+        discount_type: "percent" | "fixed";
+        discount_value: number;
+        min_order_kzt: number;
+        usage_limit: number | null;
+        used_count: number;
+        valid_until: string | null;
+      }>("SELECT * FROM promotions WHERE code = ? AND is_active = 1", code);
 
       if (!promo) throw new BookingError("Промокод жарамсыз / Промокод недействителен", 400, "INVALID_PROMO");
       if (promo.valid_until && new Date(promo.valid_until).getTime() < Date.now()) {
@@ -731,8 +753,7 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
           : promo.discount_value;
       discountKzt += Math.min(promoDisc, subtotalKzt - discountKzt);
       appliedPromoCode = promo.code;
-
-      db.prepare("UPDATE promotions SET used_count = used_count + 1 WHERE id = ?").run(promo.id);
+      appliedPromoId = promo.id;
     }
 
     const startAt = almatyLocalToUtcIso(input.date, input.time);
@@ -743,7 +764,7 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
     const endMs = startMs + totalDuration * 60 * 1000;
     const endAt = new Date(endMs).toISOString();
 
-    const constraints = getStaffDayConstraints(staff.id, input.date);
+    const constraints = await getStaffDayConstraints(staff.id, input.date);
     if (!constraints.isWorking) {
       const errCode = constraints.dayStatus === "holiday" ? "HOLIDAY_CLOSED" : "STAFF_DAY_OFF";
       throw new BookingError("Бұл күні маман демалыста / Выходной или праздничный день", 409, errCode);
@@ -763,16 +784,17 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
     }
 
     const occupiedEndIso = new Date(endMs + constraints.prepBufferMinutes * 60 * 1000).toISOString();
-    const conflict = db
-      .prepare(
-        `SELECT id FROM appointments
-         WHERE staff_id = ?
-           AND status IN ('pending', 'confirmed', 'rescheduled')
-           AND start_at < ?
-           AND end_at > ?
-         LIMIT 1`
-      )
-      .get(staff.id, occupiedEndIso, startAt) as { id: string } | undefined;
+    const conflict = await db.get<{ id: string }>(
+      `SELECT id FROM appointments
+       WHERE staff_id = ?
+         AND status IN ('pending', 'confirmed', 'rescheduled')
+         AND start_at < ?
+         AND end_at > ?
+       LIMIT 1`,
+      staff.id,
+      occupiedEndIso,
+      startAt
+    );
 
     if (conflict) {
       throw new BookingError(
@@ -782,16 +804,16 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
       );
     }
 
-    let customer = db
-      .prepare("SELECT id, user_id, loyalty_points FROM customers WHERE phone = ?")
-      .get(normalizedPhone) as { id: string; user_id: string | null; loyalty_points: number } | undefined;
+    let customer = await db.get<{ id: string; user_id: string | null; loyalty_points: number }>(
+      "SELECT id, user_id, loyalty_points FROM customers WHERE phone = ?",
+      normalizedPhone
+    );
 
     if (!customer) {
       const custId = newId();
-      db.prepare(
+      await db.run(
         `INSERT INTO customers (id, full_name, phone, email, preferred_locale, loyalty_points, total_spent_kzt, marketing_consent, is_demo)
-         VALUES (?, ?, ?, ?, ?, 0, 0, ?, 0)`
-      ).run(
+         VALUES (?, ?, ?, ?, ?, 0, 0, ?, 0)`,
         custId,
         cleanName,
         normalizedPhone,
@@ -801,7 +823,11 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
       );
       customer = { id: custId, user_id: null, loyalty_points: 0 };
     } else {
-      db.prepare("UPDATE customers SET full_name = ?, updated_at = datetime('now') WHERE id = ?").run(cleanName, customer.id);
+      await db.run(
+        "UPDATE customers SET full_name = ?, updated_at = datetime('now') WHERE id = ?",
+        cleanName,
+        customer.id
+      );
     }
 
     let bonusUsedKzt = 0;
@@ -809,28 +835,28 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
     if (requestedBonus > 0 && customer.loyalty_points > 0) {
       const maxAllowable = Math.max(0, subtotalKzt - discountKzt);
       bonusUsedKzt = Math.min(requestedBonus, customer.loyalty_points, maxAllowable);
-      if (bonusUsedKzt > 0) {
-        db.prepare("UPDATE customers SET loyalty_points = loyalty_points - ? WHERE id = ?").run(bonusUsedKzt, customer.id);
-      }
     }
 
     const totalKzt = Math.max(0, subtotalKzt - discountKzt - bonusUsedKzt);
 
-    db.prepare(
-      `INSERT INTO consent_records (id, customer_id, phone, consent_type, granted, policy_version)
-       VALUES (?, ?, ?, 'booking_terms', 1, '2026.1')`
-    ).run(newId(), customer.id, normalizedPhone);
-
     const appointmentId = newId();
     const bookingCode = `SAN-${Math.floor(100000 + Math.random() * 899999)}`;
 
-    db.prepare(
+    // Atomic single-statement guard prevents double-booking across concurrent D1 requests
+    const insertRes = await db.run(
       `INSERT INTO appointments (
         id, booking_code, branch_id, customer_id, staff_id, primary_service_id,
         start_at, end_at, status, subtotal_kzt, discount_kzt, bonus_used_kzt, total_kzt,
         promo_code, source, utm_source, utm_medium, utm_campaign, client_comment, is_demo
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
-    ).run(
+      )
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0
+      WHERE NOT EXISTS (
+        SELECT 1 FROM appointments
+        WHERE staff_id = ?
+          AND status IN ('pending', 'confirmed', 'rescheduled')
+          AND start_at < ?
+          AND end_at > ?
+      )`,
       appointmentId,
       bookingCode,
       branchId,
@@ -848,24 +874,61 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
       input.utmSource || null,
       input.utmMedium || null,
       input.utmCampaign || null,
-      input.comment ? sanitizeText(input.comment) : ""
+      input.comment ? sanitizeText(input.comment) : "",
+      staff.id,
+      occupiedEndIso,
+      startAt
     );
 
-    if (bonusUsedKzt > 0) {
-      db.prepare(
-        `INSERT INTO loyalty_transactions (id, customer_id, appointment_id, delta_points, reason, is_demo)
-         VALUES (?, ?, ?, ?, ?, 0)`
-      ).run(newId(), customer.id, appointmentId, -bonusUsedKzt, `Бонус қолданылды · ${bookingCode}`);
+    if (insertRes.changes === 0) {
+      throw new BookingError(
+        "Кешіріңіз, бұл уақыт бос емес. Балама уақытты таңдаңыз / Выбранное время уже занято",
+        409,
+        "DOUBLE_BOOKING_CONFLICT"
+      );
     }
+
+    if (appliedPromoId) {
+      await db.run("UPDATE promotions SET used_count = used_count + 1 WHERE id = ?", appliedPromoId);
+    }
+
+    if (bonusUsedKzt > 0) {
+      await db.run("UPDATE customers SET loyalty_points = loyalty_points - ? WHERE id = ?", bonusUsedKzt, customer.id);
+      await db.run(
+        `INSERT INTO loyalty_transactions (id, customer_id, appointment_id, delta_points, reason, is_demo)
+         VALUES (?, ?, ?, ?, ?, 0)`,
+        newId(),
+        customer.id,
+        appointmentId,
+        -bonusUsedKzt,
+        `Бонус қолданылды · ${bookingCode}`
+      );
+    }
+
+    await db.run(
+      `INSERT INTO consent_records (id, customer_id, phone, consent_type, granted, policy_version)
+       VALUES (?, ?, ?, 'booking_terms', 1, '2026.1')`,
+      newId(),
+      customer.id,
+      normalizedPhone
+    );
 
     for (const item of items) {
-      db.prepare(
+      await db.run(
         `INSERT INTO appointment_items (id, appointment_id, service_id, body_zone_id, label_kk, label_ru, price_kzt, duration_minutes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(newId(), appointmentId, item.serviceId, item.zoneId, item.labelKk, item.labelRu, item.priceKzt, item.durationMinutes);
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        newId(),
+        appointmentId,
+        item.serviceId,
+        item.zoneId,
+        item.labelKk,
+        item.labelRu,
+        item.priceKzt,
+        item.durationMinutes
+      );
     }
 
-    writeAuditLog({
+    await writeAuditLog({
       actorId: customer.user_id,
       actorRole: "customer",
       action: "appointment.created",
@@ -901,18 +964,23 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
   });
 }
 
-export function rescheduleAppointmentTransactional(params: {
+export async function rescheduleAppointmentTransactional(params: {
   appointmentId: string;
   date: string;
   time: string;
   actorId: string;
   actorRole: string;
   customerId?: string;
-}): { startAt: string; endAt: string } {
-  return runInTransaction((db) => {
-    const apt = db.prepare("SELECT * FROM appointments WHERE id = ?").get(params.appointmentId) as
-      | { id: string; customer_id: string; staff_id: string; start_at: string; end_at: string; status: string }
-      | undefined;
+}): Promise<{ startAt: string; endAt: string }> {
+  return runInTransaction(async (db) => {
+    const apt = await db.get<{
+      id: string;
+      customer_id: string;
+      staff_id: string;
+      start_at: string;
+      end_at: string;
+      status: string;
+    }>("SELECT * FROM appointments WHERE id = ?", params.appointmentId);
 
     if (!apt) throw new BookingError("Жазылу табылмады / Запись не найдена", 404, "NOT_FOUND");
     if (params.customerId && apt.customer_id !== params.customerId) {
@@ -926,7 +994,7 @@ export function rescheduleAppointmentTransactional(params: {
     const startAt = almatyLocalToUtcIso(params.date, params.time);
     const endAt = new Date(new Date(startAt).getTime() + durationMin * 60000).toISOString();
 
-    const constraints = getStaffDayConstraints(apt.staff_id, params.date, apt.id);
+    const constraints = await getStaffDayConstraints(apt.staff_id, params.date, apt.id);
     if (!constraints.isWorking) throw new BookingError("Бұл күні маман демалыста", 409, "STAFF_DAY_OFF");
 
     const startMin = timeToMinutes(params.time);
@@ -938,22 +1006,28 @@ export function rescheduleAppointmentTransactional(params: {
       throw new BookingError("Үзіліс уақыты", 409, "STAFF_BREAK");
     }
 
-    const conflict = db
-      .prepare(
-        `SELECT id FROM appointments
-         WHERE staff_id = ? AND id != ? AND status IN ('pending', 'confirmed', 'rescheduled')
-           AND start_at < ? AND end_at > ? LIMIT 1`
-      )
-      .get(apt.staff_id, apt.id, endAt, startAt) as { id: string } | undefined;
-    if (conflict) throw new BookingError("Таңдалған уақыт бос емес", 409, "DOUBLE_BOOKING_CONFLICT");
-
-    db.prepare(`UPDATE appointments SET start_at = ?, end_at = ?, status = 'rescheduled', updated_at = datetime('now') WHERE id = ?`).run(
+    const updRes = await db.run(
+      `UPDATE appointments
+       SET start_at = ?, end_at = ?, status = 'rescheduled', updated_at = datetime('now')
+       WHERE id = ?
+         AND NOT EXISTS (
+           SELECT 1 FROM appointments
+           WHERE staff_id = ? AND id != ? AND status IN ('pending', 'confirmed', 'rescheduled')
+             AND start_at < ? AND end_at > ?
+         )`,
       startAt,
       endAt,
-      apt.id
+      apt.id,
+      apt.staff_id,
+      apt.id,
+      endAt,
+      startAt
     );
+    if (updRes.changes === 0) {
+      throw new BookingError("Таңдалған уақыт бос емес", 409, "DOUBLE_BOOKING_CONFLICT");
+    }
 
-    writeAuditLog({
+    await writeAuditLog({
       actorId: params.actorId,
       actorRole: params.actorRole,
       action: "appointment.rescheduled",
@@ -966,40 +1040,58 @@ export function rescheduleAppointmentTransactional(params: {
   });
 }
 
-export function updateAppointmentStatusTransactional(params: {
+export async function updateAppointmentStatusTransactional(params: {
   appointmentId: string;
   status: "pending" | "confirmed" | "completed" | "cancelled" | "no_show" | "rescheduled";
   actorId: string;
   actorRole: string;
   customerId?: string;
-}): void {
-  runInTransaction((db) => {
-    const apt = db.prepare("SELECT * FROM appointments WHERE id = ?").get(params.appointmentId) as
-      | { id: string; booking_code: string; customer_id: string; total_kzt: number; status: string }
-      | undefined;
+}): Promise<void> {
+  await runInTransaction(async (db) => {
+    const apt = await db.get<{
+      id: string;
+      booking_code: string;
+      customer_id: string;
+      total_kzt: number;
+      status: string;
+    }>("SELECT * FROM appointments WHERE id = ?", params.appointmentId);
 
     if (!apt) throw new BookingError("Жазылу табылмады", 404, "NOT_FOUND");
     if (params.customerId && apt.customer_id !== params.customerId) {
       throw new BookingError("Рұқсат жоқ", 403, "FORBIDDEN");
     }
 
-    db.prepare("UPDATE appointments SET status = ?, updated_at = datetime('now') WHERE id = ?").run(params.status, apt.id);
+    await db.run(
+      "UPDATE appointments SET status = ?, updated_at = datetime('now') WHERE id = ?",
+      params.status,
+      apt.id
+    );
 
     if (params.status === "completed") {
-      const existingBonus = db
-        .prepare("SELECT id FROM loyalty_transactions WHERE appointment_id = ? AND delta_points > 0 LIMIT 1")
-        .get(apt.id);
+      const existingBonus = await db.get<{ id: string }>(
+        "SELECT id FROM loyalty_transactions WHERE appointment_id = ? AND delta_points > 0 LIMIT 1",
+        apt.id
+      );
       if (!existingBonus && apt.total_kzt > 0) {
         const points = Math.round(apt.total_kzt * 0.05);
-        db.prepare("UPDATE customers SET loyalty_points = loyalty_points + ? WHERE id = ?").run(points, apt.customer_id);
-        db.prepare(
+        await db.run(
+          "UPDATE customers SET loyalty_points = loyalty_points + ? WHERE id = ?",
+          points,
+          apt.customer_id
+        );
+        await db.run(
           `INSERT INTO loyalty_transactions (id, customer_id, appointment_id, delta_points, reason, is_demo)
-           VALUES (?, ?, ?, ?, ?, 0)`
-        ).run(newId(), apt.customer_id, apt.id, points, `5% кэшбэк · ${apt.booking_code}`);
+           VALUES (?, ?, ?, ?, ?, 0)`,
+          newId(),
+          apt.customer_id,
+          apt.id,
+          points,
+          `5% кэшбэк · ${apt.booking_code}`
+        );
       }
     }
 
-    writeAuditLog({
+    await writeAuditLog({
       actorId: params.actorId,
       actorRole: params.actorRole,
       action: `appointment.status_${params.status}`,

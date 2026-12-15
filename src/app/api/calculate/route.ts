@@ -11,13 +11,13 @@ const calcSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  ensureBootstrapped();
+  await ensureBootstrapped();
   const body = await req.json();
   const parsed = calcSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid calculation input" }, { status: 400 });
   }
 
-  const result = calculateServicesAndSuggestPackage(parsed.data);
+  const result = await calculateServicesAndSuggestPackage(parsed.data);
   return NextResponse.json(result);
 }

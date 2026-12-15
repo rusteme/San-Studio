@@ -15,13 +15,14 @@ export interface IntegrationState {
   config: Record<string, string>;
 }
 
-export function getIntegrationState(provider: IntegrationProvider): IntegrationState {
-  const db = getDb();
-  const row = db
-    .prepare("SELECT * FROM integrations WHERE provider = ?")
-    .get(provider) as
-    | { provider: IntegrationProvider; is_enabled: number; status: string; config_json: string }
-    | undefined;
+export async function getIntegrationState(provider: IntegrationProvider): Promise<IntegrationState> {
+  const db = await getDb();
+  const row = await db.get<{
+    provider: IntegrationProvider;
+    is_enabled: number;
+    status: string;
+    config_json: string;
+  }>("SELECT * FROM integrations WHERE provider = ?", provider);
 
   let config: Record<string, string> = {};
   try {
@@ -55,9 +56,9 @@ export function getIntegrationState(provider: IntegrationProvider): IntegrationS
   }
 
   if (provider === "google_calendar") {
-    const calRow = db.prepare("SELECT value_kk FROM site_content WHERE key = 'google_calendar_id'").get() as
-      | { value_kk: string }
-      | undefined;
+    const calRow = await db.get<{ value_kk: string }>(
+      "SELECT value_kk FROM site_content WHERE key = 'google_calendar_id'"
+    );
     const calId = calRow?.value_kk || process.env.GOOGLE_CALENDAR_ID || "";
     const hasServiceAccount = Boolean(process.env.GOOGLE_CLIENT_EMAIL && process.env.GOOGLE_PRIVATE_KEY);
     const configured = Boolean(calId && hasServiceAccount);
@@ -70,9 +71,9 @@ export function getIntegrationState(provider: IntegrationProvider): IntegrationS
   }
 
   if (provider === "google_sheets") {
-    const sheetRow = db.prepare("SELECT value_kk FROM site_content WHERE key = 'google_sheet_id'").get() as
-      | { value_kk: string }
-      | undefined;
+    const sheetRow = await db.get<{ value_kk: string }>(
+      "SELECT value_kk FROM site_content WHERE key = 'google_sheet_id'"
+    );
     const sheetId = sheetRow?.value_kk || process.env.GOOGLE_SHEET_ID || "";
     const hasServiceAccount = Boolean(process.env.GOOGLE_CLIENT_EMAIL && process.env.GOOGLE_PRIVATE_KEY);
     const configured = Boolean(sheetId && hasServiceAccount);
@@ -108,7 +109,7 @@ export function buildWaMeUrl(whatsappNumber: string, text: string): string {
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }
 
-function logNotification(params: {
+async function logNotification(params: {
   recipientType: "customer" | "admin" | "staff";
   recipientRef: string;
   channel: "whatsapp" | "telegram" | "sms" | "in_app";
@@ -117,12 +118,11 @@ function logNotification(params: {
   status: "pending" | "sent" | "failed" | "not_configured";
   externalId?: string;
   errorMessage?: string;
-}): void {
-  const db = getDb();
-  db.prepare(
+}): Promise<void> {
+  const db = await getDb();
+  await db.run(
     `INSERT INTO notifications (id, recipient_type, recipient_ref, channel, subject, body, status, external_id, error_message)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     newId(),
     params.recipientType,
     params.recipientRef,
@@ -136,16 +136,14 @@ function logNotification(params: {
 }
 
 export async function sendTelegramAdminAlert(subject: string, text: string): Promise<{ sent: boolean; status: string }> {
-  const db = getDb();
-  const row = db.prepare("SELECT config_json FROM integrations WHERE provider = 'telegram'").get() as
-    | { config_json: string }
-    | undefined;
+  const db = await getDb();
+  const row = await db.get<{ config_json: string }>("SELECT config_json FROM integrations WHERE provider = 'telegram'");
   const cfg = row?.config_json ? JSON.parse(row.config_json) : {};
   const token = cfg.botToken || process.env.TELEGRAM_BOT_TOKEN || "";
   const chatId = cfg.adminChatId || process.env.TELEGRAM_ADMIN_CHAT_ID || "";
 
   if (!token || !chatId) {
-    logNotification({
+    await logNotification({
       recipientType: "admin",
       recipientRef: "telegram_admin",
       channel: "telegram",
@@ -165,7 +163,7 @@ export async function sendTelegramAdminAlert(subject: string, text: string): Pro
     });
     const data = (await res.json()) as { ok?: boolean; result?: { message_id?: number }; description?: string };
     if (!res.ok || !data.ok) {
-      logNotification({
+      await logNotification({
         recipientType: "admin",
         recipientRef: chatId,
         channel: "telegram",
@@ -176,7 +174,7 @@ export async function sendTelegramAdminAlert(subject: string, text: string): Pro
       });
       return { sent: false, status: "failed" };
     }
-    logNotification({
+    await logNotification({
       recipientType: "admin",
       recipientRef: chatId,
       channel: "telegram",
@@ -188,7 +186,7 @@ export async function sendTelegramAdminAlert(subject: string, text: string): Pro
     return { sent: true, status: "sent" };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Network error";
-    logNotification({
+    await logNotification({
       recipientType: "admin",
       recipientRef: chatId,
       channel: "telegram",
@@ -202,16 +200,14 @@ export async function sendTelegramAdminAlert(subject: string, text: string): Pro
 }
 
 export async function sendWhatsAppBusinessMessage(toPhone: string, text: string): Promise<{ sent: boolean; status: string }> {
-  const db = getDb();
-  const row = db.prepare("SELECT config_json FROM integrations WHERE provider = 'whatsapp'").get() as
-    | { config_json: string }
-    | undefined;
+  const db = await getDb();
+  const row = await db.get<{ config_json: string }>("SELECT config_json FROM integrations WHERE provider = 'whatsapp'");
   const cfg = row?.config_json ? JSON.parse(row.config_json) : {};
   const token = cfg.accessToken || process.env.WHATSAPP_ACCESS_TOKEN || "";
   const phoneId = cfg.phoneNumberId || process.env.WHATSAPP_PHONE_NUMBER_ID || "";
 
   if (!token || !phoneId) {
-    logNotification({
+    await logNotification({
       recipientType: "customer",
       recipientRef: toPhone,
       channel: "whatsapp",
@@ -240,7 +236,7 @@ export async function sendWhatsAppBusinessMessage(toPhone: string, text: string)
     });
     const data = (await res.json()) as { messages?: Array<{ id: string }>; error?: { message?: string } };
     if (!res.ok) {
-      logNotification({
+      await logNotification({
         recipientType: "customer",
         recipientRef: toPhone,
         channel: "whatsapp",
@@ -251,7 +247,7 @@ export async function sendWhatsAppBusinessMessage(toPhone: string, text: string)
       });
       return { sent: false, status: "failed" };
     }
-    logNotification({
+    await logNotification({
       recipientType: "customer",
       recipientRef: toPhone,
       channel: "whatsapp",
@@ -263,7 +259,7 @@ export async function sendWhatsAppBusinessMessage(toPhone: string, text: string)
     return { sent: true, status: "sent" };
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Network error";
-    logNotification({
+    await logNotification({
       recipientType: "customer",
       recipientRef: toPhone,
       channel: "whatsapp",

@@ -30,10 +30,10 @@ type ServiceRow = {
 };
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
-  ensureBootstrapped();
+  await ensureBootstrapped();
   const { slug } = await params;
-  const db = getDb();
-  const srv = db.prepare("SELECT * FROM services WHERE slug = ? AND is_active = 1").get(slug) as ServiceRow | undefined;
+  const db = await getDb();
+  const srv = await db.get<ServiceRow>("SELECT * FROM services WHERE slug = ? AND is_active = 1", slug);
   if (!srv) return { title: "Қызмет табылмады" };
 
   return {
@@ -48,17 +48,16 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 }
 
 export default async function ServiceDetailPage({ params }: { params: Promise<{ slug: string }> }) {
-  ensureBootstrapped();
+  await ensureBootstrapped();
   const { slug } = await params;
-  const db = getDb();
-  const srv = db
-    .prepare(
-      `SELECT s.*, c.name_kk as cat_kk, c.name_ru as cat_ru
-       FROM services s
-       JOIN service_categories c ON c.id = s.category_id
-       WHERE s.slug = ? AND s.is_active = 1`
-    )
-    .get(slug) as ServiceRow | undefined;
+  const db = await getDb();
+  const srv = await db.get<ServiceRow>(
+    `SELECT s.*, c.name_kk as cat_kk, c.name_ru as cat_ru
+     FROM services s
+     JOIN service_categories c ON c.id = s.category_id
+     WHERE s.slug = ? AND s.is_active = 1`,
+    slug
+  );
 
   if (!srv) notFound();
 

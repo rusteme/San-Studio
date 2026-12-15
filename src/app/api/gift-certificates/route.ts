@@ -14,35 +14,35 @@ const createCertSchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  ensureBootstrapped();
+  await ensureBootstrapped();
   const code = new URL(req.url).searchParams.get("code")?.trim().toUpperCase();
   if (!code) return NextResponse.json({ error: "code is required" }, { status: 400 });
 
-  const db = getDb();
-  const cert = db
-    .prepare("SELECT code, amount_kzt, remaining_kzt, recipient_name, status, expires_at FROM gift_certificates WHERE code = ?")
-    .get(code);
+  const db = await getDb();
+  const cert = await db.get(
+    "SELECT code, amount_kzt, remaining_kzt, recipient_name, status, expires_at FROM gift_certificates WHERE code = ?",
+    code
+  );
   if (!cert) return NextResponse.json({ error: "Certificate not found" }, { status: 404 });
   return NextResponse.json({ certificate: cert });
 }
 
 export async function POST(req: NextRequest) {
-  ensureBootstrapped();
+  await ensureBootstrapped();
   const body = await req.json();
   const parsed = createCertSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Validation failed", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  const db = getDb();
+  const db = await getDb();
   const id = newId();
   const code = `SAN-GIFT-${Math.floor(100000 + Math.random() * 899999)}`;
   const expiresAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
 
-  db.prepare(
+  await db.run(
     `INSERT INTO gift_certificates (id, code, amount_kzt, remaining_kzt, purchaser_name, purchaser_phone, recipient_name, recipient_message, status, expires_at, is_demo)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, 0)`
-  ).run(
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, 0)`,
     id,
     code,
     parsed.data.amountKzt,
@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
     expiresAt
   );
 
-  writeAuditLog({
+  await writeAuditLog({
     actorRole: "customer",
     action: "gift_certificate.purchased",
     entityType: "gift_certificate",

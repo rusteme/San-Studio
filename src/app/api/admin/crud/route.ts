@@ -37,7 +37,7 @@ const RESOURCE_MODULE_MAP: Record<string, AdminModule> = {
 };
 
 export async function GET(req: NextRequest) {
-  ensureBootstrapped();
+  await ensureBootstrapped();
   const session = getAdminSessionFromRequest(req);
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -48,119 +48,112 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: `Forbidden for role ${session.role}` }, { status: 403 });
   }
 
-  const db = getDb();
+  const db = await getDb();
 
   switch (resource) {
     case "appointments":
     case "calendar":
       return NextResponse.json({
-        items: db
-          .prepare(
-            `SELECT a.*, c.full_name as customer_name, c.phone as customer_phone,
-                    s.name_kk as service_name_kk, s.name_ru as service_name_ru,
-                    st.full_name as staff_name
-             FROM appointments a
-             JOIN customers c ON c.id = a.customer_id
-             JOIN services s ON s.id = a.primary_service_id
-             JOIN staff st ON st.id = a.staff_id
-             ORDER BY a.start_at DESC
-             LIMIT 200`
-          )
-          .all(),
-        blockedSlots: db
-          .prepare(
-            `SELECT b.*, st.full_name as staff_name
-             FROM blocked_slots b
-             JOIN staff st ON st.id = b.staff_id
-             ORDER BY b.block_date DESC, b.start_time ASC`
-          )
-          .all(),
-        holidays: db.prepare("SELECT * FROM holidays ORDER BY holiday_date ASC").all(),
-        staff: db.prepare("SELECT id, full_name FROM staff WHERE is_active = 1").all(),
-        settings: db
-          .prepare("SELECT key, value_kk FROM site_content WHERE key IN ('slot_interval_minutes', 'prep_buffer_minutes')")
-          .all(),
+        items: await db.all(
+          `SELECT a.*, c.full_name as customer_name, c.phone as customer_phone,
+                  s.name_kk as service_name_kk, s.name_ru as service_name_ru,
+                  st.full_name as staff_name
+           FROM appointments a
+           JOIN customers c ON c.id = a.customer_id
+           JOIN services s ON s.id = a.primary_service_id
+           JOIN staff st ON st.id = a.staff_id
+           ORDER BY a.start_at DESC
+           LIMIT 200`
+        ),
+        blockedSlots: await db.all(
+          `SELECT b.*, st.full_name as staff_name
+           FROM blocked_slots b
+           JOIN staff st ON st.id = b.staff_id
+           ORDER BY b.block_date DESC, b.start_time ASC`
+        ),
+        holidays: await db.all("SELECT * FROM holidays ORDER BY holiday_date ASC"),
+        staff: await db.all("SELECT id, full_name FROM staff WHERE is_active = 1"),
+        settings: await db.all(
+          "SELECT key, value_kk FROM site_content WHERE key IN ('slot_interval_minutes', 'prep_buffer_minutes')"
+        ),
       });
     case "customers":
-      return NextResponse.json({ items: db.prepare("SELECT * FROM customers ORDER BY created_at DESC LIMIT 200").all() });
+      return NextResponse.json({ items: await db.all("SELECT * FROM customers ORDER BY created_at DESC LIMIT 200") });
     case "staff":
       return NextResponse.json({
-        items: db.prepare("SELECT * FROM staff ORDER BY full_name ASC").all(),
-        schedules: db.prepare("SELECT * FROM staff_schedules ORDER BY staff_id, day_of_week ASC").all(),
-        breaks: db.prepare("SELECT * FROM staff_breaks").all(),
+        items: await db.all("SELECT * FROM staff ORDER BY full_name ASC"),
+        schedules: await db.all("SELECT * FROM staff_schedules ORDER BY staff_id, day_of_week ASC"),
+        breaks: await db.all("SELECT * FROM staff_breaks"),
       });
     case "services":
       return NextResponse.json({
-        categories: db.prepare("SELECT * FROM service_categories ORDER BY sort_order ASC").all(),
-        items: db.prepare("SELECT * FROM services ORDER BY created_at ASC").all(),
+        categories: await db.all("SELECT * FROM service_categories ORDER BY sort_order ASC"),
+        items: await db.all("SELECT * FROM services ORDER BY created_at ASC"),
       });
     case "body_zones":
-      return NextResponse.json({ items: db.prepare("SELECT * FROM body_zones ORDER BY sort_order ASC").all() });
+      return NextResponse.json({ items: await db.all("SELECT * FROM body_zones ORDER BY sort_order ASC") });
     case "packages":
-      return NextResponse.json({ items: db.prepare("SELECT * FROM packages").all() });
+      return NextResponse.json({ items: await db.all("SELECT * FROM packages") });
     case "payments":
       return NextResponse.json({
-        items: db
-          .prepare(
-            `SELECT p.*, c.full_name as customer_name, a.booking_code
-             FROM payments p
-             JOIN customers c ON c.id = p.customer_id
-             LEFT JOIN appointments a ON a.id = p.appointment_id
-             ORDER BY p.created_at DESC LIMIT 200`
-          )
-          .all(),
+        items: await db.all(
+          `SELECT p.*, c.full_name as customer_name, a.booking_code
+           FROM payments p
+           JOIN customers c ON c.id = p.customer_id
+           LEFT JOIN appointments a ON a.id = p.appointment_id
+           ORDER BY p.created_at DESC LIMIT 200`
+        ),
       });
     case "expenses":
       return NextResponse.json({
-        items: db.prepare("SELECT * FROM expenses ORDER BY expense_date DESC, created_at DESC LIMIT 200").all(),
+        items: await db.all("SELECT * FROM expenses ORDER BY expense_date DESC, created_at DESC LIMIT 200"),
       });
     case "promotions":
-      return NextResponse.json({ items: db.prepare("SELECT * FROM promotions ORDER BY valid_from DESC").all() });
+      return NextResponse.json({ items: await db.all("SELECT * FROM promotions ORDER BY valid_from DESC") });
     case "reviews":
-      return NextResponse.json({ items: db.prepare("SELECT * FROM reviews ORDER BY created_at DESC").all() });
+      return NextResponse.json({ items: await db.all("SELECT * FROM reviews ORDER BY created_at DESC") });
     case "site_content":
       return NextResponse.json({
-        items: db.prepare("SELECT * FROM site_content ORDER BY key ASC").all(),
-        branch: db.prepare("SELECT * FROM branches WHERE is_active = 1 LIMIT 1").get(),
-        ownerUser: db
-          .prepare(
-            `SELECT u.id, u.email, p.full_name
-             FROM users u
-             LEFT JOIN profiles p ON p.user_id = u.id
-             WHERE u.id = ?`
-          )
-          .get(session.userId),
+        items: await db.all("SELECT * FROM site_content ORDER BY key ASC"),
+        branch: await db.get("SELECT * FROM branches WHERE is_active = 1 LIMIT 1"),
+        ownerUser: await db.get(
+          `SELECT u.id, u.email, p.full_name
+           FROM users u
+           LEFT JOIN profiles p ON p.user_id = u.id
+           WHERE u.id = ?`,
+          session.userId
+        ),
       });
     case "integrations":
       return NextResponse.json({
-        items: (["whatsapp", "telegram", "google_calendar", "google_sheets", "ga4", "meta_pixel"] as const).map((p) =>
-          getIntegrationState(p)
+        items: await Promise.all(
+          (["whatsapp", "telegram", "google_calendar", "google_sheets", "ga4", "meta_pixel"] as const).map((p) =>
+            getIntegrationState(p)
+          )
         ),
-        notifications: db.prepare("SELECT * FROM notifications ORDER BY created_at DESC LIMIT 30").all(),
+        notifications: await db.all("SELECT * FROM notifications ORDER BY created_at DESC LIMIT 30"),
       });
     case "users":
       return NextResponse.json({
-        items: db
-          .prepare(
-            `SELECT u.id, u.email, u.phone, u.role, u.is_active, u.last_login_at, p.full_name
-             FROM users u
-             LEFT JOIN profiles p ON p.user_id = u.id
-             WHERE u.role != 'customer'
-             ORDER BY u.created_at ASC`
-          )
-          .all(),
-        branches: db.prepare("SELECT * FROM branches").all(),
-        demoStats: getDemoStats(),
+        items: await db.all(
+          `SELECT u.id, u.email, u.phone, u.role, u.is_active, u.last_login_at, p.full_name
+           FROM users u
+           LEFT JOIN profiles p ON p.user_id = u.id
+           WHERE u.role != 'customer'
+           ORDER BY u.created_at ASC`
+        ),
+        branches: await db.all("SELECT * FROM branches"),
+        demoStats: await getDemoStats(),
       });
     case "audit_logs":
-      return NextResponse.json({ items: db.prepare("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 150").all() });
+      return NextResponse.json({ items: await db.all("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 150") });
     default:
       return NextResponse.json({ items: [] });
   }
 }
 
 export async function POST(req: NextRequest) {
-  ensureBootstrapped();
+  await ensureBootstrapped();
   const session = getAdminSessionFromRequest(req);
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -172,12 +165,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: `Forbidden: write permission required for ${mod}` }, { status: 403 });
   }
 
-  const db = getDb();
+  const db = await getDb();
 
   try {
     switch (action) {
       case "appointment.status": {
-        updateAppointmentStatusTransactional({
+        await updateAppointmentStatusTransactional({
           appointmentId: String(body.id),
           status: body.status,
           actorId: session.userId,
@@ -190,7 +183,7 @@ export async function POST(req: NextRequest) {
       }
 
       case "appointment.reschedule": {
-        const res = rescheduleAppointmentTransactional({
+        const res = await rescheduleAppointmentTransactional({
           appointmentId: String(body.id),
           date: String(body.date),
           time: String(body.time),
@@ -202,10 +195,9 @@ export async function POST(req: NextRequest) {
 
       case "calendar.block_slot": {
         const id = newId();
-        db.prepare(
+        await db.run(
           `INSERT INTO blocked_slots (id, staff_id, block_date, start_time, end_time, block_type, reason)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`
-        ).run(
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
           id,
           String(body.staffId),
           String(body.blockDate),
@@ -214,65 +206,80 @@ export async function POST(req: NextRequest) {
           body.blockType === "personal" ? "personal" : "manual_block",
           sanitizeText(body.reason || "Уақыт жабық / Закрыто")
         );
-        writeAuditLog({ actorId: session.userId, actorRole: session.role, action: "calendar.slot_blocked", entityType: "blocked_slot", entityId: id });
+        await writeAuditLog({ actorId: session.userId, actorRole: session.role, action: "calendar.slot_blocked", entityType: "blocked_slot", entityId: id });
         return NextResponse.json({ ok: true, id }, { status: 201 });
       }
 
       case "calendar.unblock_slot": {
-        db.prepare("DELETE FROM blocked_slots WHERE id = ?").run(String(body.id));
+        await db.run("DELETE FROM blocked_slots WHERE id = ?", String(body.id));
         return NextResponse.json({ ok: true });
       }
 
       case "calendar.add_holiday": {
         const id = newId();
-        db.prepare(
+        await db.run(
           `INSERT OR REPLACE INTO holidays (id, holiday_date, title_kk, title_ru, is_active)
-           VALUES (?, ?, ?, ?, 1)`
-        ).run(id, String(body.holidayDate), sanitizeText(body.titleKk), sanitizeText(body.titleRu || body.titleKk));
+           VALUES (?, ?, ?, ?, 1)`,
+          id,
+          String(body.holidayDate),
+          sanitizeText(body.titleKk),
+          sanitizeText(body.titleRu || body.titleKk)
+        );
         return NextResponse.json({ ok: true, id }, { status: 201 });
       }
 
       case "calendar.remove_holiday": {
-        db.prepare("DELETE FROM holidays WHERE id = ?").run(String(body.id));
+        await db.run("DELETE FROM holidays WHERE id = ?", String(body.id));
         return NextResponse.json({ ok: true });
       }
 
       case "calendar.update_settings": {
         const interval = body.slotIntervalMinutes === 15 ? "15" : "30";
         const buffer = String(Math.max(0, Math.min(60, Number(body.prepBufferMinutes || 0))));
-        db.prepare(
+        await db.run(
           `INSERT OR REPLACE INTO site_content (key, value_kk, value_ru, updated_by, updated_at)
-           VALUES ('slot_interval_minutes', ?, ?, ?, datetime('now'))`
-        ).run(interval, interval, session.userId);
-        db.prepare(
+           VALUES ('slot_interval_minutes', ?, ?, ?, datetime('now'))`,
+          interval,
+          interval,
+          session.userId
+        );
+        await db.run(
           `INSERT OR REPLACE INTO site_content (key, value_kk, value_ru, updated_by, updated_at)
-           VALUES ('prep_buffer_minutes', ?, ?, ?, datetime('now'))`
-        ).run(buffer, buffer, session.userId);
-        writeAuditLog({ actorId: session.userId, actorRole: session.role, action: "calendar.settings_updated", entityType: "site_content", diff: { interval, buffer } });
+           VALUES ('prep_buffer_minutes', ?, ?, ?, datetime('now'))`,
+          buffer,
+          buffer,
+          session.userId
+        );
+        await writeAuditLog({ actorId: session.userId, actorRole: session.role, action: "calendar.settings_updated", entityType: "site_content", diff: { interval, buffer } });
         return NextResponse.json({ ok: true });
       }
 
       case "payment.record": {
-        const apt = db
-          .prepare("SELECT id, customer_id, total_kzt, booking_code FROM appointments WHERE id = ?")
-          .get(String(body.appointmentId)) as
-          | { id: string; customer_id: string; total_kzt: number; booking_code: string }
-          | undefined;
+        const apt = await db.get<{ id: string; customer_id: string; total_kzt: number; booking_code: string }>(
+          "SELECT id, customer_id, total_kzt, booking_code FROM appointments WHERE id = ?",
+          String(body.appointmentId)
+        );
         if (!apt) return NextResponse.json({ error: "Appointment not found" }, { status: 404 });
 
         const amount = Number(body.amountKzt ?? apt.total_kzt);
         const method = String(body.method || "kaspi");
         const payId = newId();
 
-        runInTransaction((tx) => {
-          tx.prepare(
+        await runInTransaction(async (tx) => {
+          await tx.run(
             `INSERT INTO payments (id, appointment_id, customer_id, amount_kzt, method, status, confirmed_by, confirmed_at, is_demo)
-             VALUES (?, ?, ?, ?, ?, 'confirmed', ?, datetime('now'), 0)`
-          ).run(payId, apt.id, apt.customer_id, amount, method, session.userId);
-          tx.prepare("UPDATE customers SET total_spent_kzt = total_spent_kzt + ? WHERE id = ?").run(amount, apt.customer_id);
+             VALUES (?, ?, ?, ?, ?, 'confirmed', ?, datetime('now'), 0)`,
+            payId,
+            apt.id,
+            apt.customer_id,
+            amount,
+            method,
+            session.userId
+          );
+          await tx.run("UPDATE customers SET total_spent_kzt = total_spent_kzt + ? WHERE id = ?", amount, apt.customer_id);
         });
 
-        writeAuditLog({
+        await writeAuditLog({
           actorId: session.userId,
           actorRole: session.role,
           action: "payment.confirmed",
@@ -285,13 +292,12 @@ export async function POST(req: NextRequest) {
       }
 
       case "expense.create": {
-        const branch = db.prepare("SELECT id FROM branches LIMIT 1").get() as { id: string } | undefined;
+        const branch = await db.get<{ id: string }>("SELECT id FROM branches LIMIT 1");
         if (!branch) return NextResponse.json({ error: "No active branch" }, { status: 400 });
         const id = newId();
-        db.prepare(
+        await db.run(
           `INSERT INTO expenses (id, branch_id, category, title, amount_kzt, expense_date, recorded_by, is_demo)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 0)`
-        ).run(
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
           id,
           branch.id,
           sanitizeText(String(body.category || "operational")),
@@ -307,12 +313,11 @@ export async function POST(req: NextRequest) {
         const id = body.id ? String(body.id) : newId();
         const slug = String(body.slug || `service-${Date.now()}`).toLowerCase().replace(/[^a-z0-9-]/g, "-");
         if (body.id) {
-          db.prepare(
+          await db.run(
             `UPDATE services
              SET category_id = ?, name_kk = ?, name_ru = ?, description_kk = ?, description_ru = ?,
                  price_kzt = ?, promo_price_kzt = ?, duration_minutes = ?, is_active = ?, updated_at = datetime('now')
-             WHERE id = ?`
-          ).run(
+             WHERE id = ?`,
             body.categoryId,
             sanitizeText(body.nameKk),
             sanitizeText(body.nameRu),
@@ -325,12 +330,11 @@ export async function POST(req: NextRequest) {
             id
           );
         } else {
-          db.prepare(
+          await db.run(
             `INSERT INTO services (
               id, category_id, slug, name_kk, name_ru, description_kk, description_ru, image_url,
               price_kzt, promo_price_kzt, duration_minutes, is_active, is_demo
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
-          ).run(
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
             id,
             body.categoryId,
             slug,
@@ -349,16 +353,15 @@ export async function POST(req: NextRequest) {
       }
 
       case "service.delete": {
-        db.prepare("UPDATE services SET is_active = 0 WHERE id = ?").run(String(body.id));
+        await db.run("UPDATE services SET is_active = 0 WHERE id = ?", String(body.id));
         return NextResponse.json({ ok: true });
       }
 
       case "zone.update_price": {
-        db.prepare(
+        await db.run(
           `UPDATE body_zones
            SET sugaring_price_kzt = ?, wax_price_kzt = ?, laser_price_kzt = ?, skincare_price_kzt = ?, duration_minutes = ?
-           WHERE id = ?`
-        ).run(
+           WHERE id = ?`,
           Number(body.sugaringPriceKzt),
           Number(body.waxPriceKzt),
           Number(body.laserPriceKzt),
@@ -370,23 +373,40 @@ export async function POST(req: NextRequest) {
       }
 
       case "staff.upsert": {
-        const branch = db.prepare("SELECT id FROM branches LIMIT 1").get() as { id: string } | undefined;
+        const branch = await db.get<{ id: string }>("SELECT id FROM branches LIMIT 1");
         if (!branch) return NextResponse.json({ error: "Branch missing" }, { status: 400 });
         const id = body.id ? String(body.id) : newId();
         if (body.id) {
-          db.prepare(
-            `UPDATE staff SET full_name = ?, role_title_kk = ?, role_title_ru = ?, experience_years = ?, is_active = ? WHERE id = ?`
-          ).run(sanitizeText(body.fullName), sanitizeText(body.roleTitleKk), sanitizeText(body.roleTitleRu), Number(body.experienceYears || 1), body.isActive ? 1 : 0, id);
+          await db.run(
+            `UPDATE staff SET full_name = ?, role_title_kk = ?, role_title_ru = ?, experience_years = ?, is_active = ? WHERE id = ?`,
+            sanitizeText(body.fullName),
+            sanitizeText(body.roleTitleKk),
+            sanitizeText(body.roleTitleRu),
+            Number(body.experienceYears || 1),
+            body.isActive ? 1 : 0,
+            id
+          );
         } else {
-          db.prepare(
+          await db.run(
             `INSERT INTO staff (id, branch_id, full_name, role_title_kk, role_title_ru, bio_kk, bio_ru, experience_years, avatar_url, is_active, is_demo)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, '/images/hero-smooth-skin.webp', 1, 0)`
-          ).run(id, branch.id, sanitizeText(body.fullName), sanitizeText(body.roleTitleKk), sanitizeText(body.roleTitleRu), sanitizeText(body.bioKk || ""), sanitizeText(body.bioRu || ""), Number(body.experienceYears || 1));
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, '/images/hero-smooth-skin.webp', 1, 0)`,
+            id,
+            branch.id,
+            sanitizeText(body.fullName),
+            sanitizeText(body.roleTitleKk),
+            sanitizeText(body.roleTitleRu),
+            sanitizeText(body.bioKk || ""),
+            sanitizeText(body.bioRu || ""),
+            Number(body.experienceYears || 1)
+          );
           for (let d = 0; d <= 6; d++) {
-            db.prepare(
+            await db.run(
               `INSERT INTO staff_schedules (id, staff_id, day_of_week, is_working, start_time, end_time, is_day_off)
-               VALUES (?, ?, ?, 1, '09:00', '20:00', 0)`
-            ).run(newId(), id, d);
+               VALUES (?, ?, ?, 1, '09:00', '20:00', 0)`,
+              newId(),
+              id,
+              d
+            );
           }
         }
         return NextResponse.json({ ok: true, id });
@@ -394,10 +414,9 @@ export async function POST(req: NextRequest) {
 
       case "promotion.create": {
         const id = newId();
-        db.prepare(
+        await db.run(
           `INSERT INTO promotions (id, code, title_kk, title_ru, description_kk, description_ru, discount_type, discount_value, min_order_kzt, is_active, is_demo)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)`
-        ).run(
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)`,
           id,
           String(body.code).trim().toUpperCase(),
           sanitizeText(body.titleKk),
@@ -412,12 +431,13 @@ export async function POST(req: NextRequest) {
       }
 
       case "promotion.toggle": {
-        db.prepare("UPDATE promotions SET is_active = ? WHERE id = ?").run(body.isActive ? 1 : 0, String(body.id));
+        await db.run("UPDATE promotions SET is_active = ? WHERE id = ?", body.isActive ? 1 : 0, String(body.id));
         return NextResponse.json({ ok: true });
       }
 
       case "review.moderate": {
-        db.prepare("UPDATE reviews SET status = ?, admin_reply = ? WHERE id = ?").run(
+        await db.run(
+          "UPDATE reviews SET status = ?, admin_reply = ? WHERE id = ?",
           body.status,
           body.adminReply ? sanitizeText(body.adminReply) : null,
           String(body.id)
@@ -426,16 +446,20 @@ export async function POST(req: NextRequest) {
       }
 
       case "site_content.update": {
-        db.prepare(
+        await db.run(
           `INSERT INTO site_content (key, value_kk, value_ru, updated_by, updated_at)
            VALUES (?, ?, ?, ?, datetime('now'))
-           ON CONFLICT(key) DO UPDATE SET value_kk = excluded.value_kk, value_ru = excluded.value_ru, updated_by = excluded.updated_by, updated_at = datetime('now')`
-        ).run(String(body.key), String(body.valueKk || ""), String(body.valueRu || ""), session.userId);
+           ON CONFLICT(key) DO UPDATE SET value_kk = excluded.value_kk, value_ru = excluded.value_ru, updated_by = excluded.updated_by, updated_at = datetime('now')`,
+          String(body.key),
+          String(body.valueKk || ""),
+          String(body.valueRu || ""),
+          session.userId
+        );
         return NextResponse.json({ ok: true });
       }
 
       case "studio.save_profile": {
-        const branch = db.prepare("SELECT id FROM branches LIMIT 1").get() as { id: string } | undefined;
+        const branch = await db.get<{ id: string }>("SELECT id FROM branches LIMIT 1");
         const studioName = sanitizeText(String(body.studioName || "SÄN STUDIO"));
         const addressKk = sanitizeText(String(body.addressKk || ""));
         const addressRu = sanitizeText(String(body.addressRu || body.addressKk || ""));
@@ -447,18 +471,37 @@ export async function POST(req: NextRequest) {
         const closeTime = String(body.closeTime || "21:00");
         const workingHoursText = `${openTime} – ${closeTime}`;
 
-        runInTransaction((tx) => {
+        await runInTransaction(async (tx) => {
           if (branch) {
-            tx.prepare(
+            await tx.run(
               `UPDATE branches
                SET name_kk = ?, name_ru = ?, address_kk = ?, address_ru = ?, phone = ?, whatsapp_number = ?, instagram_handle = ?, open_time = ?, close_time = ?, is_demo = 0
-               WHERE id = ?`
-            ).run(studioName, studioName, addressKk, addressRu, phone, whatsapp, instagram, openTime, closeTime, branch.id);
+               WHERE id = ?`,
+              studioName,
+              studioName,
+              addressKk,
+              addressRu,
+              phone,
+              whatsapp,
+              instagram,
+              openTime,
+              closeTime,
+              branch.id
+            );
           } else {
-            tx.prepare(
+            await tx.run(
               `INSERT INTO branches (id, name_kk, name_ru, city, address_kk, address_ru, phone, whatsapp_number, instagram_handle, open_time, close_time, is_active, is_demo)
-               VALUES ('br-main', ?, ?, 'Almaty', ?, ?, ?, ?, ?, ?, ?, 1, 0)`
-            ).run(studioName, studioName, addressKk, addressRu, phone, whatsapp, instagram, openTime, closeTime);
+               VALUES ('br-main', ?, ?, 'Almaty', ?, ?, ?, ?, ?, ?, ?, 1, 0)`,
+              studioName,
+              studioName,
+              addressKk,
+              addressRu,
+              phone,
+              whatsapp,
+              instagram,
+              openTime,
+              closeTime
+            );
           }
 
           const contentUpdates: Array<[string, string, string]> = [
@@ -472,34 +515,41 @@ export async function POST(req: NextRequest) {
           ];
 
           for (const [k, kk, ru] of contentUpdates) {
-            tx.prepare(
+            await tx.run(
               `INSERT INTO site_content (key, value_kk, value_ru, updated_by, updated_at)
                VALUES (?, ?, ?, ?, datetime('now'))
-               ON CONFLICT(key) DO UPDATE SET value_kk = excluded.value_kk, value_ru = excluded.value_ru, updated_by = excluded.updated_by, updated_at = datetime('now')`
-            ).run(k, kk, ru, session.userId);
+               ON CONFLICT(key) DO UPDATE SET value_kk = excluded.value_kk, value_ru = excluded.value_ru, updated_by = excluded.updated_by, updated_at = datetime('now')`,
+              k,
+              kk,
+              ru,
+              session.userId
+            );
           }
 
           if (body.ownerName) {
-            tx.prepare("UPDATE profiles SET full_name = ?, updated_at = datetime('now') WHERE user_id = ?").run(
+            await tx.run(
+              "UPDATE profiles SET full_name = ?, updated_at = datetime('now') WHERE user_id = ?",
               sanitizeText(String(body.ownerName)),
               session.userId
             );
           }
           if (body.ownerEmail) {
-            tx.prepare("UPDATE users SET email = ?, updated_at = datetime('now') WHERE id = ?").run(
+            await tx.run(
+              "UPDATE users SET email = ?, updated_at = datetime('now') WHERE id = ?",
               String(body.ownerEmail).trim().toLowerCase(),
               session.userId
             );
           }
           if (body.newPassword && String(body.newPassword).length >= 6) {
-            tx.prepare("UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?").run(
+            await tx.run(
+              "UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?",
               hashPassword(String(body.newPassword)),
               session.userId
             );
           }
         });
 
-        writeAuditLog({
+        await writeAuditLog({
           actorId: session.userId,
           actorRole: session.role,
           action: "studio.profile_updated",
@@ -510,7 +560,7 @@ export async function POST(req: NextRequest) {
       }
 
       case "staff.deactivate": {
-        db.prepare("UPDATE staff SET is_active = 0 WHERE id = ?").run(String(body.id));
+        await db.run("UPDATE staff SET is_active = 0 WHERE id = ?", String(body.id));
         return NextResponse.json({ ok: true });
       }
 
@@ -522,32 +572,37 @@ export async function POST(req: NextRequest) {
       case "user.create": {
         const id = newId();
         const email = String(body.email).trim().toLowerCase();
-        db.prepare("INSERT INTO users (id, email, phone, password_hash, role, is_active) VALUES (?, ?, ?, ?, ?, 1)").run(
+        await db.run(
+          "INSERT INTO users (id, email, phone, password_hash, role, is_active) VALUES (?, ?, ?, ?, ?, 1)",
           id,
           email,
           body.phone ? normalizePhone(body.phone) : null,
           hashPassword(String(body.password)),
           String(body.role)
         );
-        db.prepare("INSERT INTO profiles (user_id, full_name, preferred_locale) VALUES (?, ?, 'kk')").run(id, sanitizeText(body.fullName));
+        await db.run(
+          "INSERT INTO profiles (user_id, full_name, preferred_locale) VALUES (?, ?, 'kk')",
+          id,
+          sanitizeText(body.fullName)
+        );
         return NextResponse.json({ ok: true, id }, { status: 201 });
       }
 
       case "demo.purge": {
-        purgeDemoData();
-        return NextResponse.json({ ok: true, demoStats: getDemoStats() });
+        await purgeDemoData();
+        return NextResponse.json({ ok: true, demoStats: await getDemoStats() });
       }
 
       case "demo.restore": {
-        seedDemoDataset();
-        return NextResponse.json({ ok: true, demoStats: getDemoStats() });
+        await seedDemoDataset();
+        return NextResponse.json({ ok: true, demoStats: await getDemoStats() });
       }
 
       case "backup.export": {
         const tables = ["branches", "staff", "staff_schedules", "services", "body_zones", "customers", "appointments", "holidays", "blocked_slots", "payments", "expenses", "promotions", "reviews", "site_content"];
         const dump: Record<string, unknown[]> = {};
         for (const t of tables) {
-          dump[t] = db.prepare(`SELECT * FROM ${t}`).all();
+          dump[t] = await db.all(`SELECT * FROM ${t}`);
         }
         return NextResponse.json({ exportedAt: new Date().toISOString(), tables: dump });
       }

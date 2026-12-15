@@ -11,17 +11,16 @@ export interface AuditEntry {
   ip?: string | null;
 }
 
-export function writeAuditLog(entry: AuditEntry): void {
-  const db = getDb();
+export async function writeAuditLog(entry: AuditEntry): Promise<void> {
+  const db = await getDb();
   let validActorId: string | null = null;
   if (entry.actorId) {
-    const userExists = db.prepare("SELECT id FROM users WHERE id = ?").get(entry.actorId) as { id: string } | undefined;
+    const userExists = await db.get<{ id: string }>("SELECT id FROM users WHERE id = ?", entry.actorId);
     validActorId = userExists ? userExists.id : null;
   }
-  db.prepare(
+  await db.run(
     `INSERT INTO audit_logs (id, actor_id, actor_role, action, entity_type, entity_id, diff_json, ip_hash)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     newId(),
     validActorId,
     entry.actorRole || "system",

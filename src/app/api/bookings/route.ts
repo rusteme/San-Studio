@@ -29,7 +29,7 @@ const bookingSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  ensureBootstrapped();
+  await ensureBootstrapped();
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0] || "local";
   const rate = checkRateLimit(`booking:${ip}`, 15, 60_000);
   if (!rate.allowed) {
@@ -48,15 +48,15 @@ export async function POST(req: NextRequest) {
     }
     parsedData = parsed.data;
 
-    const result = createBookingTransactional({
+    const result = await createBookingTransactional({
       ...parsed.data,
       ip,
     });
 
-    const db = getDb();
-    const branch = db.prepare("SELECT whatsapp_number FROM branches WHERE is_active = 1 LIMIT 1").get() as
-      | { whatsapp_number: string }
-      | undefined;
+    const db = await getDb();
+    const branch = await db.get<{ whatsapp_number: string }>(
+      "SELECT whatsapp_number FROM branches WHERE is_active = 1 LIMIT 1"
+    );
     const waText =
       parsed.data.locale === "ru"
         ? `Здравствуйте! Подтвердите, пожалуйста, запись ${result.bookingCode} на ${result.date} в ${result.startTime}–${result.endTime}.`
@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
     if (err instanceof BookingError) {
       const alternatives =
         err.status === 409 && parsedData
-          ? getBusySlotAlternatives({
+          ? await getBusySlotAlternatives({
               staffId: parsedData.staffId,
               date: parsedData.date,
               durationMinutes: 30,

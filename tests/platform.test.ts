@@ -43,8 +43,8 @@ function nextWeekdayDate(targetDow: number): string {
   return "2027-01-10";
 }
 
-test.before(() => {
-  ensureBootstrapped();
+test.before(async () => {
+  await ensureBootstrapped();
 });
 
 test.after(() => {
@@ -55,13 +55,13 @@ test.after(() => {
   }
 });
 
-test("1. Full guest booking flow (no account) & double-booking prevention", () => {
+test("1. Full guest booking flow (no account) & double-booking prevention", async () => {
   const date = futureWorkingDate(0);
-  const slotsBefore = getAvailableSlots({ staffId: "st-owner", date, durationMinutes: 30 });
+  const slotsBefore = await getAvailableSlots({ staffId: "st-owner", date, durationMinutes: 30 });
   assert.ok(slotsBefore.some((s) => s.time === "10:00"), "10:00 should be free initially");
   assert.ok(!slotsBefore.some((s) => s.time === "13:00"), "13:00 lunch break should be excluded");
 
-  const booking = createBookingTransactional({
+  const booking = await createBookingTransactional({
     serviceId: "srv-sugar-bikini",
     staffId: "st-owner",
     date,
@@ -78,8 +78,8 @@ test("1. Full guest booking flow (no account) & double-booking prevention", () =
   assert.equal(booking.endTime, "10:30");
   assert.ok(booking.studioAddress.includes("Түркістан"));
 
-  assert.throws(
-    () =>
+  await assert.rejects(
+    async () =>
       createBookingTransactional({
         serviceId: "srv-sugar-bikini",
         staffId: "st-owner",
@@ -93,47 +93,50 @@ test("1. Full guest booking flow (no account) & double-booking prevention", () =
     (err: unknown) => err instanceof BookingError && err.status === 409 && err.code === "DOUBLE_BOOKING_CONFLICT"
   );
 
-  const slotsAfter = getAvailableSlots({ staffId: "st-owner", date, durationMinutes: 30 });
+  const slotsAfter = await getAvailableSlots({ staffId: "st-owner", date, durationMinutes: 30 });
   assert.ok(!slotsAfter.some((s) => s.time === "10:00"));
   assert.ok(!slotsAfter.some((s) => s.time === "10:30"), "10:30 should be blocked by 10m prep buffer");
 });
 
-test("2. Smart Calendar: 15-min interval, manual blocked slots, holidays & alternatives", () => {
-  const db = getDb();
+test("2. Smart Calendar: 15-min interval, manual blocked slots, holidays & alternatives", async () => {
+  const db = await getDb();
   const date = futureWorkingDate(0);
 
-  db.prepare(`INSERT OR REPLACE INTO site_content (key, value_kk, value_ru) VALUES ('slot_interval_minutes', '15', '15')`).run();
-  const cal15 = getSmartDayCalendar({ staffId: "st-owner", date, durationMinutes: 30 });
+  await db.run(`INSERT OR REPLACE INTO site_content (key, value_kk, value_ru) VALUES ('slot_interval_minutes', '15', '15')`);
+  const cal15 = await getSmartDayCalendar({ staffId: "st-owner", date, durationMinutes: 30 });
   assert.equal(cal15.intervalMinutes, 15);
   assert.ok(cal15.allSlots.some((s) => s.time === "09:15"));
 
-  db.prepare(
+  await db.run(
     `INSERT INTO blocked_slots (id, staff_id, block_date, start_time, end_time, block_type, reason)
-     VALUES (?, 'st-owner', ?, '11:00', '12:00', 'manual_block', 'Cleaning')`
-  ).run(newId(), date);
+     VALUES (?, 'st-owner', ?, '11:00', '12:00', 'manual_block', 'Cleaning')`,
+    newId(),
+    date
+  );
 
-  const calBlocked = getSmartDayCalendar({ staffId: "st-owner", date, durationMinutes: 30 });
+  const calBlocked = await getSmartDayCalendar({ staffId: "st-owner", date, durationMinutes: 30 });
   const slot1100 = calBlocked.allSlots.find((s) => s.time === "11:00");
   assert.equal(slot1100?.status, "busy");
 
-  const alts = getBusySlotAlternatives({ staffId: "st-owner", date, durationMinutes: 30, preferredTime: "11:00" });
+  const alts = await getBusySlotAlternatives({ staffId: "st-owner", date, durationMinutes: 30, preferredTime: "11:00" });
   assert.ok(alts.sameDayNearest.length > 0);
   assert.ok(alts.nextAvailableDays.length > 0);
 
   const holidayDate = nextWeekdayDate(3);
-  db.prepare(`INSERT INTO holidays (id, holiday_date, title_kk, title_ru, is_active) VALUES (?, ?, 'Наурыз', 'Наурыз', 1)`).run(
+  await db.run(
+    `INSERT INTO holidays (id, holiday_date, title_kk, title_ru, is_active) VALUES (?, ?, 'Наурыз', 'Наурыз', 1)`,
     newId(),
     holidayDate
   );
-  const calHoliday = getSmartDayCalendar({ staffId: "st-owner", date: holidayDate, durationMinutes: 30 });
+  const calHoliday = await getSmartDayCalendar({ staffId: "st-owner", date: holidayDate, durationMinutes: 30 });
   assert.equal(calHoliday.dayStatus, "holiday");
   assert.equal(calHoliday.freeSlots.length, 0);
 
-  db.prepare(`INSERT OR REPLACE INTO site_content (key, value_kk, value_ru) VALUES ('slot_interval_minutes', '30', '30')`).run();
+  await db.run(`INSERT OR REPLACE INTO site_content (key, value_kk, value_ru) VALUES ('slot_interval_minutes', '30', '30')`);
 });
 
-test("3. Server Price Calculator & Cheaper Package Recommendation", () => {
-  const calc = calculateServicesAndSuggestPackage({
+test("3. Server Price Calculator & Cheaper Package Recommendation", async () => {
+  const calc = await calculateServicesAndSuggestPackage({
     zoneIds: ["zn-bikini-deep", "zn-underarms", "zn-lower-legs"],
     method: "sugaring",
   });
@@ -145,16 +148,16 @@ test("3. Server Price Calculator & Cheaper Package Recommendation", () => {
   assert.equal(calc.suggestedPackage?.savingsKzt, 1500);
 });
 
-test("4. Specialist day off enforcement", () => {
-  const db = getDb();
+test("4. Specialist day off enforcement", async () => {
+  const db = await getDb();
   const sunday = nextWeekdayDate(0);
-  db.prepare("UPDATE staff_schedules SET is_working = 0, is_day_off = 1 WHERE staff_id = 'st-owner' AND day_of_week = 0").run();
+  await db.run("UPDATE staff_schedules SET is_working = 0, is_day_off = 1 WHERE staff_id = 'st-owner' AND day_of_week = 0");
 
-  const slots = getAvailableSlots({ staffId: "st-owner", date: sunday, durationMinutes: 30 });
+  const slots = await getAvailableSlots({ staffId: "st-owner", date: sunday, durationMinutes: 30 });
   assert.equal(slots.length, 0);
 
-  assert.throws(
-    () =>
+  await assert.rejects(
+    async () =>
       createBookingTransactional({
         serviceId: "srv-sugar-bikini",
         staffId: "st-owner",
@@ -167,13 +170,13 @@ test("4. Specialist day off enforcement", () => {
     (err: unknown) => err instanceof BookingError && err.code === "STAFF_DAY_OFF"
   );
 
-  db.prepare("UPDATE staff_schedules SET is_working = 1, is_day_off = 0 WHERE staff_id = 'st-owner' AND day_of_week = 0").run();
+  await db.run("UPDATE staff_schedules SET is_working = 1, is_day_off = 0 WHERE staff_id = 'st-owner' AND day_of_week = 0");
 });
 
-test("5. Reschedule, Cancel & RBAC + Honest Unconfigured Integrations", () => {
-  const db = getDb();
+test("5. Reschedule, Cancel & RBAC + Honest Unconfigured Integrations", async () => {
+  const db = await getDb();
   const date = futureWorkingDate(0);
-  const booking = createBookingTransactional({
+  const booking = await createBookingTransactional({
     serviceId: "srv-sugar-legs",
     staffId: "st-owner",
     date,
@@ -183,7 +186,7 @@ test("5. Reschedule, Cancel & RBAC + Honest Unconfigured Integrations", () => {
     consentAccepted: true,
   });
 
-  rescheduleAppointmentTransactional({
+  await rescheduleAppointmentTransactional({
     appointmentId: booking.appointmentId,
     date,
     time: "16:30",
@@ -191,19 +194,19 @@ test("5. Reschedule, Cancel & RBAC + Honest Unconfigured Integrations", () => {
     actorRole: "owner",
   });
 
-  updateAppointmentStatusTransactional({
+  await updateAppointmentStatusTransactional({
     appointmentId: booking.appointmentId,
     status: "cancelled",
     actorId: "usr-owner-1",
     actorRole: "owner",
   });
 
-  const row = db.prepare("SELECT status FROM appointments WHERE id = ?").get(booking.appointmentId) as { status: string };
+  const row = (await db.get<{ status: string }>("SELECT status FROM appointments WHERE id = ?", booking.appointmentId))!;
   assert.equal(row.status, "cancelled");
 
   assert.equal(canWriteModule("owner", "integrations"), true);
   assert.equal(canReadModule("customer", "dashboard"), false);
-  assert.equal(getIntegrationState("google_calendar").status, "not_configured");
-  assert.equal(getIntegrationState("google_sheets").status, "not_configured");
-  assert.equal(getIntegrationState("telegram").status, "not_configured");
+  assert.equal((await getIntegrationState("google_calendar")).status, "not_configured");
+  assert.equal((await getIntegrationState("google_sheets")).status, "not_configured");
+  assert.equal((await getIntegrationState("telegram")).status, "not_configured");
 });

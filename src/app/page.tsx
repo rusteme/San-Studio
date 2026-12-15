@@ -5,33 +5,44 @@ import { CatalogPayload, HomeClient } from "@/components/HomeClient";
 
 export const dynamic = "force-dynamic";
 
-export default function HomePage() {
-  ensureBootstrapped();
-  const db = getDb();
+export default async function HomePage() {
+  await ensureBootstrapped();
+  const db = await getDb();
 
-  const branches = db.prepare("SELECT * FROM branches WHERE is_active = 1").all();
-  const categories = db.prepare("SELECT * FROM service_categories WHERE is_active = 1 ORDER BY sort_order ASC").all();
-  const services = db.prepare("SELECT * FROM services WHERE is_active = 1 ORDER BY created_at ASC").all();
-  const bodyZones = db.prepare("SELECT * FROM body_zones WHERE is_active = 1 ORDER BY sort_order ASC").all();
-  const staff = db.prepare("SELECT * FROM staff WHERE is_active = 1 ORDER BY full_name ASC").all();
-  const packages = db.prepare("SELECT * FROM packages WHERE is_active = 1").all();
-  const promotions = db.prepare("SELECT * FROM promotions WHERE is_active = 1").all();
-  const reviews = db
-    .prepare("SELECT id, author_name, rating, comment, admin_reply, created_at FROM reviews WHERE status = 'approved' ORDER BY created_at DESC LIMIT 12")
-    .all();
+  const [
+    branches,
+    categories,
+    services,
+    bodyZones,
+    staff,
+    packages,
+    promotions,
+    reviews,
+    contentRows,
+    ga4,
+    metaPixel,
+  ] = await Promise.all([
+    db.all("SELECT * FROM branches WHERE is_active = 1"),
+    db.all("SELECT * FROM service_categories WHERE is_active = 1 ORDER BY sort_order ASC"),
+    db.all("SELECT * FROM services WHERE is_active = 1 ORDER BY created_at ASC"),
+    db.all("SELECT * FROM body_zones WHERE is_active = 1 ORDER BY sort_order ASC"),
+    db.all("SELECT * FROM staff WHERE is_active = 1 ORDER BY full_name ASC"),
+    db.all("SELECT * FROM packages WHERE is_active = 1"),
+    db.all("SELECT * FROM promotions WHERE is_active = 1"),
+    db.all(
+      "SELECT id, author_name, rating, comment, admin_reply, created_at FROM reviews WHERE status = 'approved' ORDER BY created_at DESC LIMIT 12"
+    ),
+    db.all<{ key: string; value_kk: string; value_ru: string }>(
+      "SELECT key, value_kk, value_ru FROM site_content"
+    ),
+    getIntegrationState("ga4"),
+    getIntegrationState("meta_pixel"),
+  ]);
 
-  const contentRows = db.prepare("SELECT key, value_kk, value_ru FROM site_content").all() as Array<{
-    key: string;
-    value_kk: string;
-    value_ru: string;
-  }>;
   const siteContent: Record<string, { kk: string; ru: string }> = {};
   for (const row of contentRows) {
     siteContent[row.key] = { kk: row.value_kk, ru: row.value_ru };
   }
-
-  const ga4 = getIntegrationState("ga4");
-  const metaPixel = getIntegrationState("meta_pixel");
 
   const branch = branches[0] as { phone?: string; address_ru?: string; open_time?: string; close_time?: string } | undefined;
   const jsonLd = {

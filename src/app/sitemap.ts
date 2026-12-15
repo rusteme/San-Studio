@@ -4,14 +4,13 @@ import { getDb } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
-export default function sitemap(): MetadataRoute.Sitemap {
-  ensureBootstrapped();
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  await ensureBootstrapped();
   const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
-  const db = getDb();
-  const services = db.prepare("SELECT slug, updated_at FROM services WHERE is_active = 1").all() as Array<{
-    slug: string;
-    updated_at: string;
-  }>;
+  const db = await getDb();
+  const services = await db.all<{ slug: string; updated_at: string }>(
+    "SELECT slug, updated_at FROM services WHERE is_active = 1"
+  );
 
   const serviceUrls: MetadataRoute.Sitemap = services.map((s) => ({
     url: `${baseUrl}/services/${s.slug}`,

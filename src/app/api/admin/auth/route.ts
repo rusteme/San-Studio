@@ -12,7 +12,7 @@ const loginSchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  ensureBootstrapped();
+  await ensureBootstrapped();
   const session = getAdminSessionFromRequest(req);
   if (!session) return NextResponse.json({ authenticated: false });
   return NextResponse.json({
@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  ensureBootstrapped();
+  await ensureBootstrapped();
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0] || "local";
   const rate = checkRateLimit(`admin-login:${ip}`, 10, 10 * 60_000);
   if (!rate.allowed) {
@@ -34,24 +34,28 @@ export async function POST(req: NextRequest) {
   const parsed = loginSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Invalid email or password format" }, { status: 400 });
 
-  const db = getDb();
-  const user = db
-    .prepare(
-      `SELECT u.*, p.full_name, s.id as staff_id
-       FROM users u
-       LEFT JOIN profiles p ON p.user_id = u.id
-       LEFT JOIN staff s ON s.user_id = u.id
-       WHERE u.email = ? AND u.role != 'customer' AND u.is_active = 1`
-    )
-    .get(parsed.data.email.trim().toLowerCase()) as
-    | { id: string; email: string; password_hash: string; role: AppRole; full_name: string | null; staff_id: string | null }
-    | undefined;
+  const db = await getDb();
+  const user = await db.get<{
+    id: string;
+    email: string;
+    password_hash: string;
+    role: AppRole;
+    full_name: string | null;
+    staff_id: string | null;
+  }>(
+    `SELECT u.*, p.full_name, s.id as staff_id
+     FROM users u
+     LEFT JOIN profiles p ON p.user_id = u.id
+     LEFT JOIN staff s ON s.user_id = u.id
+     WHERE u.email = ? AND u.role != 'customer' AND u.is_active = 1`,
+    parsed.data.email.trim().toLowerCase()
+  );
 
   if (!user || !user.password_hash || !verifyPassword(parsed.data.password, user.password_hash)) {
     return NextResponse.json({ error: "Қате логин немесе құпия сөз / Неверный логин или пароль" }, { status: 401 });
   }
 
-  db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").run(user.id);
+  await db.run("UPDATE users SET last_login_at = datetime('now') WHERE id = ?", user.id);
 
   const token = signSessionToken({
     userId: user.id,
@@ -60,7 +64,7 @@ export async function POST(req: NextRequest) {
     staffId: user.staff_id || undefined,
   });
 
-  writeAuditLog({
+  await writeAuditLog({
     actorId: user.id,
     actorRole: user.role,
     action: "admin.login",
@@ -88,7 +92,7 @@ export async function POST(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const session = getAdminSessionFromRequest(req);
   if (session) {
-    writeAuditLog({
+    await writeAuditLog({
       actorId: session.userId,
       actorRole: session.role,
       action: "admin.logout",

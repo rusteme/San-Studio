@@ -1,6 +1,23 @@
-import { getDb, newId, runInTransaction } from "./index";
+import { BatchStatement, getDb, newId, runInTransaction } from "./index";
 import { hashPassword } from "../security";
 import { almatyLocalToUtcIso, todayAlmatyDate } from "../timezone";
+
+interface BatchWriter {
+  run(sql: string, ...params: unknown[]): Promise<{ changes: number }>;
+}
+
+async function runBatchInTransaction(fn: (db: BatchWriter) => Promise<void> | void): Promise<void> {
+  const stmts: BatchStatement[] = [];
+  await fn({
+    run(sql: string, ...params: unknown[]) {
+      stmts.push({ sql, params });
+      return Promise.resolve({ changes: 1 });
+    },
+  });
+  await runInTransaction(async (db) => {
+    await db.batch(stmts);
+  });
+}
 
 function addDaysToDateStr(dateStr: string, days: number): string {
   const [y, m, d] = dateStr.split("-").map(Number);
@@ -8,27 +25,27 @@ function addDaysToDateStr(dateStr: string, days: number): string {
   return dt.toISOString().slice(0, 10);
 }
 
-export function ensureBootstrapped(): void {
-  const db = getDb();
+export async function ensureBootstrapped(): Promise<void> {
+  const db = await getDb();
 
   // Check if system has already been initialized
-  const userCount = (db.prepare("SELECT COUNT(*) as c FROM users WHERE role != 'customer'").get() as { c: number }).c;
-  if (userCount === 0) {
-    seedSystemDefaults();
+  const userRow = await db.get<{ c: number }>("SELECT COUNT(*) as c FROM users WHERE role != 'customer'");
+  if ((userRow?.c ?? 0) === 0) {
+    await seedSystemDefaults();
   }
 
-  const purgedFlag = db.prepare("SELECT value_kk FROM site_content WHERE key = 'demo_data_purged'").get() as
-    | { value_kk: string }
-    | undefined;
-  const branchCount = (db.prepare("SELECT COUNT(*) as c FROM branches").get() as { c: number }).c;
+  const purgedFlag = await db.get<{ value_kk: string }>(
+    "SELECT value_kk FROM site_content WHERE key = 'demo_data_purged'"
+  );
+  const branchRow = await db.get<{ c: number }>("SELECT COUNT(*) as c FROM branches");
 
-  if (branchCount === 0 && purgedFlag?.value_kk !== "true") {
-    seedDemoDataset();
+  if ((branchRow?.c ?? 0) === 0 && purgedFlag?.value_kk !== "true") {
+    await seedDemoDataset();
   }
 }
 
-export function seedSystemDefaults(): void {
-  runInTransaction((db) => {
+export async function seedSystemDefaults(): Promise<void> {
+  await runBatchInTransaction(async (db) => {
     const defaultPass = process.env.ADMIN_DEFAULT_PASSWORD || "SanStudio2026!";
     const staffAccounts = [
       { id: "usr-owner-1", email: "sarsembaeeva@gmail.com", phone: "+77074042006", role: "owner", name: "Sarsembaeeva (SAN STUDIO)" },
@@ -36,15 +53,22 @@ export function seedSystemDefaults(): void {
     ];
 
     for (const acc of staffAccounts) {
-      db.prepare(
+      await db.run(
         `INSERT OR IGNORE INTO users (id, email, phone, password_hash, role, is_active)
-         VALUES (?, ?, ?, ?, ?, 1)`
-      ).run(acc.id, acc.email, acc.phone, hashPassword(defaultPass), acc.role);
+         VALUES (?, ?, ?, ?, ?, 1)`,
+        acc.id,
+        acc.email,
+        acc.phone,
+        hashPassword(defaultPass),
+        acc.role
+      );
 
-      db.prepare(
+      await db.run(
         `INSERT OR IGNORE INTO profiles (user_id, full_name, preferred_locale)
-         VALUES (?, ?, 'kk')`
-      ).run(acc.id, acc.name);
+         VALUES (?, ?, 'kk')`,
+        acc.id,
+        acc.name
+      );
     }
 
     const siteDefaults: Array<[string, string, string]> = [
@@ -68,9 +92,12 @@ export function seedSystemDefaults(): void {
     ];
 
     for (const [k, kk, ru] of siteDefaults) {
-      db.prepare(
-        `INSERT OR IGNORE INTO site_content (key, value_kk, value_ru) VALUES (?, ?, ?)`
-      ).run(k, kk, ru);
+      await db.run(
+        `INSERT OR IGNORE INTO site_content (key, value_kk, value_ru) VALUES (?, ?, ?)`,
+        k,
+        kk,
+        ru
+      );
     }
 
     // Integrations reflect true env configuration status
@@ -108,10 +135,9 @@ export function seedSystemDefaults(): void {
     ];
 
     for (const item of providers) {
-      db.prepare(
+      await db.run(
         `INSERT OR IGNORE INTO integrations (id, provider, is_enabled, status, config_json)
-         VALUES (?, ?, ?, ?, ?)`
-      ).run(
+         VALUES (?, ?, ?, ?, ?)`,
         newId(),
         item.provider,
         item.configured ? 1 : 0,
@@ -122,16 +148,15 @@ export function seedSystemDefaults(): void {
   });
 }
 
-export function seedDemoDataset(): void {
-  runInTransaction((db) => {
-    db.prepare(`INSERT OR REPLACE INTO site_content (key, value_kk, value_ru) VALUES ('demo_data_purged', 'false', 'false')`).run();
+export async function seedDemoDataset(): Promise<void> {
+  await runBatchInTransaction(async (db) => {
+    await db.run(`INSERT OR REPLACE INTO site_content (key, value_kk, value_ru) VALUES ('demo_data_purged', 'false', 'false')`);
 
     // 1. Real Studio Branch (Turkestan)
     const branchId = "br-turkestan-main";
-    db.prepare(
+    await db.run(
       `INSERT OR IGNORE INTO branches (id, name_kk, name_ru, city, address_kk, address_ru, phone, whatsapp_number, instagram_handle, open_time, close_time, is_active, is_demo)
-       VALUES (?, ?, ?, 'Turkestan', ?, ?, '+7 (707) 404-20-06', '77074042006', '@sarsembaeeva', '09:00', '21:00', 1, 0)`
-    ).run(
+       VALUES (?, ?, ?, 'Turkestan', ?, ?, '+7 (707) 404-20-06', '77074042006', '@sarsembaeeva', '09:00', '21:00', 1, 0)`,
       branchId,
       "SAN STUDIO · Түркістан",
       "SAN STUDIO · Туркестан",
@@ -156,23 +181,39 @@ export function seedDemoDataset(): void {
     ];
 
     for (const sp of specialists) {
-      db.prepare(
+      await db.run(
         `INSERT OR IGNORE INTO staff (id, user_id, branch_id, full_name, role_title_kk, role_title_ru, bio_kk, bio_ru, experience_years, specializations_json, avatar_url, is_active, is_demo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)`
-      ).run(sp.id, sp.userId, branchId, sp.name, sp.titleKk, sp.titleRu, sp.bioKk, sp.bioRu, sp.exp, JSON.stringify(sp.specs), sp.avatar);
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)`,
+        sp.id,
+        sp.userId,
+        branchId,
+        sp.name,
+        sp.titleKk,
+        sp.titleRu,
+        sp.bioKk,
+        sp.bioRu,
+        sp.exp,
+        JSON.stringify(sp.specs),
+        sp.avatar
+      );
 
       for (let dow = 0; dow <= 6; dow++) {
-        db.prepare(
+        await db.run(
           `INSERT OR IGNORE INTO staff_schedules (id, staff_id, day_of_week, is_working, start_time, end_time, is_day_off)
-           VALUES (?, ?, ?, 1, '09:00', '21:00', 0)`
-        ).run(`${sp.id}-dow-${dow}`, sp.id, dow);
+           VALUES (?, ?, ?, 1, '09:00', '21:00', 0)`,
+          `${sp.id}-dow-${dow}`,
+          sp.id,
+          dow
+        );
       }
 
       // Daily lunch break 13:00 - 14:00
-      db.prepare(
+      await db.run(
         `INSERT OR IGNORE INTO staff_breaks (id, staff_id, day_of_week, start_time, end_time, reason)
-         VALUES (?, ?, NULL, '13:00', '14:00', 'Түскі үзіліс / Обеденный перерыв')`
-      ).run(`${sp.id}-lunch`, sp.id);
+         VALUES (?, ?, NULL, '13:00', '14:00', 'Түскі үзіліс / Обеденный перерыв')`,
+        `${sp.id}-lunch`,
+        sp.id
+      );
     }
 
     // 3. Categories
@@ -220,10 +261,18 @@ export function seedDemoDataset(): void {
     ];
 
     for (const c of categories) {
-      db.prepare(
+      await db.run(
         `INSERT OR IGNORE INTO service_categories (id, slug, name_kk, name_ru, description_kk, description_ru, image_url, sort_order, is_active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`
-      ).run(c.id, c.slug, c.kk, c.ru, c.descKk, c.descRu, c.img, c.sort);
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+        c.id,
+        c.slug,
+        c.kk,
+        c.ru,
+        c.descKk,
+        c.descRu,
+        c.img,
+        c.sort
+      );
     }
 
     // 4. Services (all 12 core services with rich localized details)
@@ -411,14 +460,13 @@ export function seedDemoDataset(): void {
     ];
 
     for (const s of services) {
-      db.prepare(
+      await db.run(
         `INSERT OR IGNORE INTO services (
           id, category_id, slug, name_kk, name_ru, description_kk, description_ru, image_url,
           price_kzt, promo_price_kzt, duration_minutes,
           prep_rules_kk, prep_rules_ru, contraindications_kk, contraindications_ru, aftercare_kk, aftercare_ru,
           specialist_ids_json, is_active, is_demo
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)`
-      ).run(
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)`,
         s.id,
         s.cat,
         s.slug,
@@ -458,10 +506,23 @@ export function seedDemoDataset(): void {
     ];
 
     for (const z of zones) {
-      db.prepare(
+      await db.run(
         `INSERT OR IGNORE INTO body_zones (id, code, svg_region_id, view_side, name_kk, name_ru, sugaring_price_kzt, wax_price_kzt, laser_price_kzt, skincare_price_kzt, duration_minutes, is_sensitive, is_active, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
-      ).run(z.id, z.code, z.region, z.side, z.kk, z.ru, z.sg, z.wx, z.ls, z.sc, z.dur, z.sens, z.sort);
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+        z.id,
+        z.code,
+        z.region,
+        z.side,
+        z.kk,
+        z.ru,
+        z.sg,
+        z.wx,
+        z.ls,
+        z.sc,
+        z.dur,
+        z.sens,
+        z.sort
+      );
     }
 
     // 6. Packages
@@ -521,10 +582,21 @@ export function seedDemoDataset(): void {
     ];
 
     for (const p of packages) {
-      db.prepare(
+      await db.run(
         `INSERT OR IGNORE INTO packages (id, slug, name_kk, name_ru, description_kk, description_ru, zone_codes_json, method, regular_price_kzt, package_price_kzt, duration_minutes, is_active, is_demo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)`
-      ).run(p.id, p.slug, p.kk, p.ru, p.descKk, p.descRu, JSON.stringify(p.zones), p.method, p.reg, p.price, p.dur);
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)`,
+        p.id,
+        p.slug,
+        p.kk,
+        p.ru,
+        p.descKk,
+        p.descRu,
+        JSON.stringify(p.zones),
+        p.method,
+        p.reg,
+        p.price,
+        p.dur
+      );
     }
 
     // 7. Memberships
@@ -568,10 +640,20 @@ export function seedDemoDataset(): void {
     ];
 
     for (const m of memberships) {
-      db.prepare(
+      await db.run(
         `INSERT OR IGNORE INTO memberships (id, slug, name_kk, name_ru, description_kk, description_ru, total_sessions, validity_days, price_kzt, discount_percent, is_active, is_demo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)`
-      ).run(m.id, m.slug, m.kk, m.ru, m.descKk, m.descRu, m.sessions, m.days, m.price, m.disc);
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)`,
+        m.id,
+        m.slug,
+        m.kk,
+        m.ru,
+        m.descKk,
+        m.descRu,
+        m.sessions,
+        m.days,
+        m.price,
+        m.disc
+      );
     }
 
     // 8. Promotions
@@ -612,28 +694,41 @@ export function seedDemoDataset(): void {
     ];
 
     for (const pr of promos) {
-      db.prepare(
+      await db.run(
         `INSERT OR IGNORE INTO promotions (id, code, title_kk, title_ru, description_kk, description_ru, discount_type, discount_value, min_order_kzt, is_active, is_demo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)`
-      ).run(pr.id, pr.code, pr.kk, pr.ru, pr.descKk, pr.descRu, pr.type, pr.val, pr.min);
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)`,
+        pr.id,
+        pr.code,
+        pr.kk,
+        pr.ru,
+        pr.descKk,
+        pr.descRu,
+        pr.type,
+        pr.val,
+        pr.min
+      );
     }
 
     // 9. Demo Customers, Appointments, Payments, Expenses, Reviews, Inventory, CRM, Automation
     const cust1 = "cust-aigerim";
     const cust2 = "cust-madina";
-    db.prepare(
+    await db.run(
       `INSERT OR IGNORE INTO customers (id, full_name, phone, email, preferred_locale, loyalty_points, total_spent_kzt, tags_json, notify_whatsapp, marketing_consent, is_demo)
-       VALUES (?, 'Айгерім Сатыбалды', '+77015550101', 'aigerim@example.kz', 'kk', 1450, 42000, '["VIP", "laser_course"]', 1, 1, 1)`
-    ).run(cust1);
-    db.prepare(
+       VALUES (?, 'Айгерім Сатыбалды', '+77015550101', 'aigerim@example.kz', 'kk', 1450, 42000, '["VIP", "laser_course"]', 1, 1, 1)`,
+      cust1
+    );
+    await db.run(
       `INSERT OR IGNORE INTO customers (id, full_name, phone, email, preferred_locale, loyalty_points, total_spent_kzt, tags_json, notify_whatsapp, marketing_consent, is_demo)
-       VALUES (?, 'Алина Смирнова', '+77015550202', 'alina@example.kz', 'ru', 600, 18500, '["sugaring"]', 1, 1, 1)`
-    ).run(cust2);
+       VALUES (?, 'Алина Смирнова', '+77015550202', 'alina@example.kz', 'ru', 600, 18500, '["sugaring"]', 1, 1, 1)`,
+      cust2
+    );
 
-    db.prepare(
+    await db.run(
       `INSERT OR IGNORE INTO customer_memberships (id, customer_id, membership_id, remaining_sessions, expires_at, status, is_demo)
-       VALUES ('cmem-1', ?, 'mem-laser-6', 4, ?, 'active', 1)`
-    ).run(cust1, addDaysToDateStr(todayAlmatyDate(), 180) + "T18:00:00.000Z");
+       VALUES ('cmem-1', ?, 'mem-laser-6', 4, ?, 'active', 1)`,
+      cust1,
+      addDaysToDateStr(todayAlmatyDate(), 180) + "T18:00:00.000Z"
+    );
 
     const today = todayAlmatyDate();
     const tomorrow = addDaysToDateStr(today, 1);
@@ -644,40 +739,53 @@ export function seedDemoDataset(): void {
     const apt2Start = almatyLocalToUtcIso(tomorrow, "15:00");
     const apt2End = almatyLocalToUtcIso(tomorrow, "15:45");
 
-    db.prepare(
+    await db.run(
       `INSERT OR IGNORE INTO appointments (id, booking_code, branch_id, customer_id, staff_id, primary_service_id, start_at, end_at, status, subtotal_kzt, discount_kzt, bonus_used_kzt, total_kzt, source, client_comment, is_demo)
-       VALUES ('apt-demo-1', 'SAN-1001', ?, ?, 'st-owner', 'srv-laser-bikini', ?, ?, 'completed', 12000, 3100, 0, 8900, 'web', 'Демо жазба', 1)`
-    ).run(branchId, cust1, apt1Start, apt1End);
+       VALUES ('apt-demo-1', 'SAN-1001', ?, ?, 'st-owner', 'srv-laser-bikini', ?, ?, 'completed', 12000, 3100, 0, 8900, 'web', 'Демо жазба', 1)`,
+      branchId,
+      cust1,
+      apt1Start,
+      apt1End
+    );
 
-    db.prepare(
+    await db.run(
       `INSERT OR IGNORE INTO appointments (id, booking_code, branch_id, customer_id, staff_id, primary_service_id, start_at, end_at, status, subtotal_kzt, discount_kzt, bonus_used_kzt, total_kzt, source, client_comment, is_demo)
-       VALUES ('apt-demo-2', 'SAN-1002', ?, ?, 'st-owner', 'srv-sugar-legs', ?, ?, 'confirmed', 11000, 0, 0, 11000, 'web', 'Кешке ыңғайлы', 1)`
-    ).run(branchId, cust2, apt2Start, apt2End);
+       VALUES ('apt-demo-2', 'SAN-1002', ?, ?, 'st-owner', 'srv-sugar-legs', ?, ?, 'confirmed', 11000, 0, 0, 11000, 'web', 'Кешке ыңғайлы', 1)`,
+      branchId,
+      cust2,
+      apt2Start,
+      apt2End
+    );
 
-    db.prepare(
+    await db.run(
       `INSERT OR IGNORE INTO appointment_items (id, appointment_id, service_id, body_zone_id, label_kk, label_ru, price_kzt, duration_minutes)
        VALUES ('apti-1', 'apt-demo-1', 'srv-laser-bikini', 'zn-bikini-deep', 'Диодты лазер 808 нм · Терең бикини', 'Диодный лазер 808 нм · Глубокое бикини', 8900, 25)`
-    ).run();
+    );
 
-    db.prepare(
+    await db.run(
       `INSERT OR IGNORE INTO appointment_items (id, appointment_id, service_id, body_zone_id, label_kk, label_ru, price_kzt, duration_minutes)
        VALUES ('apti-2', 'apt-demo-2', 'srv-sugar-legs', 'zn-lower-legs', 'Шугаринг · Аяқ толық', 'Шугаринг · Ноги полностью', 11000, 45)`
-    ).run();
+    );
 
-    db.prepare(
+    await db.run(
       `INSERT OR IGNORE INTO payments (id, appointment_id, customer_id, amount_kzt, method, status, confirmed_at, is_demo)
-       VALUES ('pay-demo-1', 'apt-demo-1', ?, 8900, 'kaspi', 'confirmed', ?, 1)`
-    ).run(cust1, apt1End);
+       VALUES ('pay-demo-1', 'apt-demo-1', ?, 8900, 'kaspi', 'confirmed', ?, 1)`,
+      cust1,
+      apt1End
+    );
 
-    db.prepare(
+    await db.run(
       `INSERT OR IGNORE INTO expenses (id, branch_id, category, title, amount_kzt, expense_date, is_demo)
-       VALUES ('exp-demo-1', ?, 'consumables', 'Органикалық қант пастасы + бір реттік жаялықтар', 18500, ?, 1)`
-    ).run(branchId, yesterday);
+       VALUES ('exp-demo-1', ?, 'consumables', 'Органикалық қант пастасы + бір реттік жаялықтар', 18500, ?, 1)`,
+      branchId,
+      yesterday
+    );
 
-    db.prepare(
+    await db.run(
       `INSERT OR IGNORE INTO loyalty_transactions (id, customer_id, appointment_id, delta_points, reason, is_demo)
-       VALUES ('loy-demo-1', ?, 'apt-demo-1', 445, '5% кэшбэк · SAN-1001', 1)`
-    ).run(cust1);
+       VALUES ('loy-demo-1', ?, 'apt-demo-1', 445, '5% кэшбэк · SAN-1001', 1)`,
+      cust1
+    );
 
     // 10. Reviews (only approved shown publicly)
     const demoReviews = [
@@ -716,10 +824,16 @@ export function seedDemoDataset(): void {
     ];
 
     for (const r of demoReviews) {
-      db.prepare(
+      await db.run(
         `INSERT OR IGNORE INTO reviews (id, customer_id, service_id, author_name, rating, comment, status, is_demo)
-         VALUES (?, ?, ?, ?, ?, ?, 'approved', 1)`
-      ).run(r.id, r.cust, r.srv, r.author, r.rating, r.comment);
+         VALUES (?, ?, ?, ?, ?, ?, 'approved', 1)`,
+        r.id,
+        r.cust,
+        r.srv,
+        r.author,
+        r.rating,
+        r.comment
+      );
     }
 
     // 11. Inventory
@@ -731,17 +845,27 @@ export function seedDemoDataset(): void {
     ];
 
     for (const i of invItems) {
-      db.prepare(
+      await db.run(
         `INSERT OR IGNORE INTO inventory (id, branch_id, sku, name_kk, name_ru, unit, quantity, min_threshold, unit_cost_kzt, is_demo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
-      ).run(i.id, branchId, i.sku, i.kk, i.ru, i.unit, i.qty, i.min, i.cost);
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+        i.id,
+        branchId,
+        i.sku,
+        i.kk,
+        i.ru,
+        i.unit,
+        i.qty,
+        i.min,
+        i.cost
+      );
     }
 
     // 12. Gift certificate demo
-    db.prepare(
+    await db.run(
       `INSERT OR IGNORE INTO gift_certificates (id, code, amount_kzt, remaining_kzt, purchaser_name, purchaser_phone, recipient_name, recipient_message, status, expires_at, is_demo)
-       VALUES ('gc-demo-1', 'SAN-GIFT-2026', 25000, 25000, 'Данияр', '+77015550909', 'Аружан', 'Сұлулық пен жайлылық сыйлаймын!', 'active', ?, 1)`
-    ).run(addDaysToDateStr(today, 365) + "T18:00:00.000Z");
+       VALUES ('gc-demo-1', 'SAN-GIFT-2026', 25000, 25000, 'Данияр', '+77015550909', 'Аружан', 'Сұлулық пен жайлылық сыйлаймын!', 'active', ?, 1)`,
+      addDaysToDateStr(today, 365) + "T18:00:00.000Z"
+    );
 
     // 13. CRM Leads
     const leads = [
@@ -750,10 +874,17 @@ export function seedDemoDataset(): void {
       { id: "lead-3", cust: null, name: "Диана Мұратова", phone: "+77029998877", stage: "consultation", source: "ai_consultant", val: 19900 },
     ];
     for (const l of leads) {
-      db.prepare(
+      await db.run(
         `INSERT OR IGNORE INTO crm_leads (id, customer_id, full_name, phone, stage, source, estimated_value_kzt, is_demo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1)`
-      ).run(l.id, l.cust, l.name, l.phone, l.stage, l.source, l.val);
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+        l.id,
+        l.cust,
+        l.name,
+        l.phone,
+        l.stage,
+        l.source,
+        l.val
+      );
     }
 
     // 14. Automation Workflows (ManyChat-style node flows)
@@ -774,55 +905,66 @@ export function seedDemoDataset(): void {
       { id: "m5", type: "stop", label: "Аяқтау / Stop", config: {} },
     ];
 
-    db.prepare(
+    await db.run(
       `INSERT OR IGNORE INTO automation_workflows (id, name, trigger_event, nodes_json, is_active, is_demo)
-       VALUES ('wf-booking-confirm', 'Жаңа бронь растауы және админ хабарламасы', 'appointment.created', ?, 1, 1)`
-    ).run(JSON.stringify(wf1Nodes));
+       VALUES ('wf-booking-confirm', 'Жаңа бронь растауы және админ хабарламасы', 'appointment.created', ?, 1, 1)`,
+      JSON.stringify(wf1Nodes)
+    );
 
-    db.prepare(
+    await db.run(
       `INSERT OR IGNORE INTO automation_workflows (id, name, trigger_event, nodes_json, is_active, is_demo)
-       VALUES ('wf-post-visit', 'Процедурадан кейінгі күтім және пікір', 'appointment.completed', ?, 1, 1)`
-    ).run(JSON.stringify(wf2Nodes));
+       VALUES ('wf-post-visit', 'Процедурадан кейінгі күтім және пікір', 'appointment.completed', ?, 1, 1)`,
+      JSON.stringify(wf2Nodes)
+    );
   });
 }
 
-export function getDemoStats(): { demoRecords: number; realRecords: number; demoPurged: boolean } {
-  const db = getDb();
+export async function getDemoStats(): Promise<{ demoRecords: number; realRecords: number; demoPurged: boolean }> {
+  const db = await getDb();
   const tables = ["branches", "staff", "services", "customers", "appointments", "payments", "expenses", "reviews", "crm_leads"];
+  const [counts, purgedRow] = await Promise.all([
+    Promise.all(
+      tables.map(async (tbl) => {
+        const [d, r] = await Promise.all([
+          db.get<{ c: number }>(`SELECT COUNT(*) as c FROM ${tbl} WHERE is_demo = 1`),
+          db.get<{ c: number }>(`SELECT COUNT(*) as c FROM ${tbl} WHERE is_demo = 0`),
+        ]);
+        return { d: d?.c ?? 0, r: r?.c ?? 0 };
+      })
+    ),
+    db.get<{ value_kk: string }>("SELECT value_kk FROM site_content WHERE key = 'demo_data_purged'"),
+  ]);
+
   let demoRecords = 0;
   let realRecords = 0;
-  for (const tbl of tables) {
-    const d = db.prepare(`SELECT COUNT(*) as c FROM ${tbl} WHERE is_demo = 1`).get() as { c: number };
-    const r = db.prepare(`SELECT COUNT(*) as c FROM ${tbl} WHERE is_demo = 0`).get() as { c: number };
-    demoRecords += d.c;
-    realRecords += r.c;
+  for (const row of counts) {
+    demoRecords += row.d;
+    realRecords += row.r;
   }
-  const purged =
-    (db.prepare("SELECT value_kk FROM site_content WHERE key = 'demo_data_purged'").get() as { value_kk: string } | undefined)
-      ?.value_kk === "true";
+  const purged = purgedRow?.value_kk === "true";
   return { demoRecords, realRecords, demoPurged: purged };
 }
 
-export function purgeDemoData(): void {
-  runInTransaction((db) => {
+export async function purgeDemoData(): Promise<void> {
+  await runBatchInTransaction(async (db) => {
     // Delete in dependency-safe order
-    db.prepare("DELETE FROM payments WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM loyalty_transactions WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM appointments WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM customer_memberships WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM crm_leads WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM reviews WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM expenses WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM inventory WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM gift_certificates WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM promotions WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM packages WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM memberships WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM automation_workflows WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM customers WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM services WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM staff WHERE is_demo = 1").run();
-    db.prepare("DELETE FROM branches WHERE is_demo = 1").run();
-    db.prepare(`INSERT OR REPLACE INTO site_content (key, value_kk, value_ru) VALUES ('demo_data_purged', 'true', 'true')`).run();
+    await db.run("DELETE FROM payments WHERE is_demo = 1");
+    await db.run("DELETE FROM loyalty_transactions WHERE is_demo = 1");
+    await db.run("DELETE FROM appointments WHERE is_demo = 1");
+    await db.run("DELETE FROM customer_memberships WHERE is_demo = 1");
+    await db.run("DELETE FROM crm_leads WHERE is_demo = 1");
+    await db.run("DELETE FROM reviews WHERE is_demo = 1");
+    await db.run("DELETE FROM expenses WHERE is_demo = 1");
+    await db.run("DELETE FROM inventory WHERE is_demo = 1");
+    await db.run("DELETE FROM gift_certificates WHERE is_demo = 1");
+    await db.run("DELETE FROM promotions WHERE is_demo = 1");
+    await db.run("DELETE FROM packages WHERE is_demo = 1");
+    await db.run("DELETE FROM memberships WHERE is_demo = 1");
+    await db.run("DELETE FROM automation_workflows WHERE is_demo = 1");
+    await db.run("DELETE FROM customers WHERE is_demo = 1");
+    await db.run("DELETE FROM services WHERE is_demo = 1");
+    await db.run("DELETE FROM staff WHERE is_demo = 1");
+    await db.run("DELETE FROM branches WHERE is_demo = 1");
+    await db.run(`INSERT OR REPLACE INTO site_content (key, value_kk, value_ru) VALUES ('demo_data_purged', 'true', 'true')`);
   });
 }

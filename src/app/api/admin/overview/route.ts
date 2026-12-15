@@ -12,24 +12,24 @@ function escapeCsvCell(val: unknown): string {
 }
 
 export async function GET(req: NextRequest) {
-  ensureBootstrapped();
+  await ensureBootstrapped();
   const session = getAdminSessionFromRequest(req);
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!canReadModule(session.role, "dashboard")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const db = getDb();
+  const db = await getDb();
   const exportFormat = new URL(req.url).searchParams.get("export");
 
   // Revenue strictly calculated ONLY from confirmed payments
-  const confirmedRevRow = db
-    .prepare("SELECT COALESCE(SUM(amount_kzt), 0) as total, COUNT(*) as cnt FROM payments WHERE status = 'confirmed'")
-    .get() as { total: number; cnt: number };
+  const confirmedRevRow = (await db.get<{ total: number; cnt: number }>(
+    "SELECT COALESCE(SUM(amount_kzt), 0) as total, COUNT(*) as cnt FROM payments WHERE status = 'confirmed'"
+  )) || { total: 0, cnt: 0 };
 
-  const expenseRow = db
-    .prepare("SELECT COALESCE(SUM(amount_kzt), 0) as total FROM expenses")
-    .get() as { total: number };
+  const expenseRow = (await db.get<{ total: number }>(
+    "SELECT COALESCE(SUM(amount_kzt), 0) as total FROM expenses"
+  )) || { total: 0 };
 
   const revenueKzt = confirmedRevRow.total;
   const expensesKzt = expenseRow.total;
@@ -37,40 +37,34 @@ export async function GET(req: NextRequest) {
   const averageCheckKzt = confirmedRevRow.cnt > 0 ? Math.round(revenueKzt / confirmedRevRow.cnt) : 0;
 
   // Revenue by Service (confirmed payments linked to appointments)
-  const revenueByService = db
-    .prepare(
-      `SELECT s.id, s.name_kk, s.name_ru, COALESCE(SUM(p.amount_kzt), 0) as revenue_kzt, COUNT(p.id) as payments_count
-       FROM payments p
-       JOIN appointments a ON a.id = p.appointment_id
-       JOIN services s ON s.id = a.primary_service_id
-       WHERE p.status = 'confirmed'
-       GROUP BY s.id
-       ORDER BY revenue_kzt DESC`
-    )
-    .all();
+  const revenueByService = await db.all(
+    `SELECT s.id, s.name_kk, s.name_ru, COALESCE(SUM(p.amount_kzt), 0) as revenue_kzt, COUNT(p.id) as payments_count
+     FROM payments p
+     JOIN appointments a ON a.id = p.appointment_id
+     JOIN services s ON s.id = a.primary_service_id
+     WHERE p.status = 'confirmed'
+     GROUP BY s.id
+     ORDER BY revenue_kzt DESC`
+  );
 
   // Revenue by Specialist (confirmed payments linked to appointments)
-  const revenueBySpecialist = db
-    .prepare(
-      `SELECT st.id, st.full_name, COALESCE(SUM(p.amount_kzt), 0) as revenue_kzt, COUNT(p.id) as visits_count
-       FROM payments p
-       JOIN appointments a ON a.id = p.appointment_id
-       JOIN staff st ON st.id = a.staff_id
-       WHERE p.status = 'confirmed'
-       GROUP BY st.id
-       ORDER BY revenue_kzt DESC`
-    )
-    .all();
+  const revenueBySpecialist = await db.all(
+    `SELECT st.id, st.full_name, COALESCE(SUM(p.amount_kzt), 0) as revenue_kzt, COUNT(p.id) as visits_count
+     FROM payments p
+     JOIN appointments a ON a.id = p.appointment_id
+     JOIN staff st ON st.id = a.staff_id
+     WHERE p.status = 'confirmed'
+     GROUP BY st.id
+     ORDER BY revenue_kzt DESC`
+  );
 
   // New vs Returning Customers (based on total non-cancelled appointments)
-  const customerVisitCounts = db
-    .prepare(
-      `SELECT customer_id, COUNT(*) as visits
-       FROM appointments
-       WHERE status != 'cancelled'
-       GROUP BY customer_id`
-    )
-    .all() as Array<{ customer_id: string; visits: number }>;
+  const customerVisitCounts = await db.all<{ customer_id: string; visits: number }>(
+    `SELECT customer_id, COUNT(*) as visits
+     FROM appointments
+     WHERE status != 'cancelled'
+     GROUP BY customer_id`
+  );
 
   let newCustomersCount = 0;
   let returningCustomersCount = 0;
@@ -84,19 +78,17 @@ export async function GET(req: NextRequest) {
     if (!canReadModule(session.role, "finance")) {
       return NextResponse.json({ error: "Forbidden: finance access required" }, { status: 403 });
     }
-    const paymentRows = db
-      .prepare(
-        `SELECT p.id, p.created_at, p.confirmed_at, p.amount_kzt, p.method, p.status,
-                c.full_name as customer_name, c.phone as customer_phone,
-                a.booking_code, s.name_ru as service_name, st.full_name as staff_name
-         FROM payments p
-         JOIN customers c ON c.id = p.customer_id
-         LEFT JOIN appointments a ON a.id = p.appointment_id
-         LEFT JOIN services s ON s.id = a.primary_service_id
-         LEFT JOIN staff st ON st.id = a.staff_id
-         ORDER BY p.created_at DESC`
-      )
-      .all() as Array<Record<string, unknown>>;
+    const paymentRows = await db.all<Record<string, unknown>>(
+      `SELECT p.id, p.created_at, p.confirmed_at, p.amount_kzt, p.method, p.status,
+              c.full_name as customer_name, c.phone as customer_phone,
+              a.booking_code, s.name_ru as service_name, st.full_name as staff_name
+       FROM payments p
+       JOIN customers c ON c.id = p.customer_id
+       LEFT JOIN appointments a ON a.id = p.appointment_id
+       LEFT JOIN services s ON s.id = a.primary_service_id
+       LEFT JOIN staff st ON st.id = a.staff_id
+       ORDER BY p.created_at DESC`
+    );
 
     if (exportFormat === "csv") {
       const headers = ["Payment ID", "Date", "Booking Code", "Customer", "Phone", "Service", "Specialist", "Method", "Status", "Amount (KZT)"];
@@ -171,10 +163,13 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const totalAppointments = (db.prepare("SELECT COUNT(*) as c FROM appointments").get() as { c: number }).c;
-  const activeCustomers = (db.prepare("SELECT COUNT(*) as c FROM customers").get() as { c: number }).c;
-  const pendingAppointments = (db.prepare("SELECT COUNT(*) as c FROM appointments WHERE status = 'pending'").get() as { c: number }).c;
-  const lowStockCount = (db.prepare("SELECT COUNT(*) as c FROM inventory WHERE quantity <= min_threshold").get() as { c: number }).c;
+  const [totalAppointmentsRow, activeCustomersRow, pendingAppointmentsRow, lowStockRow, demoStats] = await Promise.all([
+    db.get<{ c: number }>("SELECT COUNT(*) as c FROM appointments"),
+    db.get<{ c: number }>("SELECT COUNT(*) as c FROM customers"),
+    db.get<{ c: number }>("SELECT COUNT(*) as c FROM appointments WHERE status = 'pending'"),
+    db.get<{ c: number }>("SELECT COUNT(*) as c FROM inventory WHERE quantity <= min_threshold"),
+    getDemoStats(),
+  ]);
 
   return NextResponse.json({
     kpis: {
@@ -183,15 +178,15 @@ export async function GET(req: NextRequest) {
       netProfitKzt,
       averageCheckKzt,
       confirmedPaymentsCount: confirmedRevRow.cnt,
-      totalAppointments,
-      pendingAppointments,
-      activeCustomers,
+      totalAppointments: totalAppointmentsRow?.c ?? 0,
+      pendingAppointments: pendingAppointmentsRow?.c ?? 0,
+      activeCustomers: activeCustomersRow?.c ?? 0,
       newCustomersCount,
       returningCustomersCount,
-      lowStockCount,
+      lowStockCount: lowStockRow?.c ?? 0,
     },
     revenueByService,
     revenueBySpecialist,
-    demoStats: getDemoStats(),
+    demoStats,
   });
 }

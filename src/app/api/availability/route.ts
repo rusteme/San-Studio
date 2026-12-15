@@ -5,7 +5,7 @@ import { getBusySlotAlternatives, getSmartDayCalendar } from "@/lib/booking-engi
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  ensureBootstrapped();
+  await ensureBootstrapped();
   const { searchParams } = new URL(req.url);
   const staffId = searchParams.get("staffId") || "";
   const date = searchParams.get("date") || "";
@@ -17,19 +17,20 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "staffId and valid YYYY-MM-DD date are required" }, { status: 400 });
   }
 
-  const calendar = getSmartDayCalendar({
-    staffId,
-    date,
-    durationMinutes: duration,
-    excludeAppointmentId,
-  });
-
-  const alternatives = getBusySlotAlternatives({
-    staffId,
-    date,
-    durationMinutes: duration,
-    preferredTime,
-  });
+  const [calendar, alternatives] = await Promise.all([
+    getSmartDayCalendar({
+      staffId,
+      date,
+      durationMinutes: duration,
+      excludeAppointmentId,
+    }),
+    getBusySlotAlternatives({
+      staffId,
+      date,
+      durationMinutes: duration,
+      preferredTime,
+    }),
+  ]);
 
   return NextResponse.json({
     timezone: "Asia/Almaty",
