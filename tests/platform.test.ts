@@ -207,3 +207,29 @@ test("5. Reschedule, Cancel & RBAC + Honest Unconfigured Integrations", () => {
   assert.equal(getIntegrationState("google_sheets").status, "not_configured");
   assert.equal(getIntegrationState("telegram").status, "not_configured");
 });
+
+import { GET, POST } from "../src/app/api/admin/calendar-board/route";
+import { NextRequest } from "next/server";
+import { signSessionToken } from "../src/lib/security";
+
+test("Calendar week, authorization, concurrent holds and scoped release", async () => {
+  const owner=getDb().prepare("SELECT id FROM users WHERE role='owner' AND is_active=1").get() as {id:string};
+  const token=signSessionToken({userId:owner.id,role:"owner",name:"Test"});
+  const date=futureWorkingDate(0);
+  const url="https://example.org/api/admin/calendar-board";
+  const headers={origin:"https://example.org",cookie:"san_admin_session="+token,"content-type":"application/json"};
+  const params={staffId:"st-owner",date,month:date.slice(0,7),view:"week"};
+  const read=()=>GET(new NextRequest(url+"?"+new URLSearchParams(params),{headers}));
+  assert.equal((await GET(new NextRequest(url))).status,403);
+  const board=await (await read()).json();
+  assert.equal(board.days.length,7);
+  assert.equal(new Date(board.days[0].date).getUTCDay(),1);
+  const startTime=board.calendar.freeSlots[0].time;
+  const post=(extra:Record<string,string>={})=>POST(new NextRequest(url,{method:"POST",headers,body:JSON.stringify({...params,startTime,duration:30,action:"reserve",...extra})}));
+  assert.deepEqual((await Promise.all([post(),post()])).map(r=>r.status).sort(),[201,409]);
+  const {blocks}=await (await read()).json();
+  const cancel={action:"cancel",id:blocks.find((b:{start_time:string})=>b.start_time===startTime).id};
+  assert.equal((await post({...cancel,date:"2035-03-01"})).status,404);
+  assert.equal((await post(cancel)).status,200);
+  assert.equal((await post(cancel)).status,404);
+});
