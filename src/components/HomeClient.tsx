@@ -325,8 +325,8 @@ export function HomeClient({ data }: { data: CatalogPayload }) {
             <div className="col-span-7 overflow-hidden rounded-[2rem] border border-[#E8D9CA] bg-[#F3EBE2]">
               <img
                 src="/images/studio-reception.webp"
-                alt={locale === "kk" ? "Интерьер концепциясы" : "Концепция интерьера студии"}
-                className="h-[340px] w-full object-cover sm:h-[460px]"
+                alt={locale === "kk" ? "SAN STUDIO ресепшн интерьері" : "Интерьер ресепшн SAN STUDIO"}
+                className="h-[340px] w-full object-cover object-[36%_center] sm:h-[460px]"
               />
             </div>
             <div className="col-span-5 flex flex-col gap-4">
@@ -334,7 +334,7 @@ export function HomeClient({ data }: { data: CatalogPayload }) {
                 <img
                   src="/images/hero-smooth-skin.webp"
                   alt="Smooth skin aesthetic"
-                  className="h-[180px] w-full object-cover sm:h-[240px]"
+                  className="h-[180px] w-full object-cover object-[center_22%] sm:h-[240px]"
                 />
               </div>
               <div className="flex flex-1 flex-col justify-between rounded-[2rem] border border-[#E8D9CA] bg-[#F3EBE2] p-5">
@@ -399,7 +399,7 @@ export function HomeClient({ data }: { data: CatalogPayload }) {
                       <img
                         src={srv.image_url || "/images/sugaring-treatment.webp"}
                         alt={locale === "kk" ? srv.name_kk : srv.name_ru}
-                        className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                        className="h-full w-full object-cover object-[center_22%] transition duration-500 group-hover:scale-105"
                       />
                       <span className="absolute left-3 top-3 rounded-full bg-[#292522]/85 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#FAF7F2]">
                         {locale === "kk" ? cat?.name_kk : cat?.name_ru}
@@ -762,7 +762,19 @@ export function HomeClient({ data }: { data: CatalogPayload }) {
                 { src: "/images/hero-smooth-skin.webp", label: locale === "kk" ? "Тазалық пен нәзіктік" : "Эстетика гладкой кожи" },
               ].map((img) => (
                 <div key={img.src} className="group relative overflow-hidden rounded-2xl border border-[#E8D9CA]">
-                  <img src={img.src} alt={img.label} className="h-44 w-full object-cover transition duration-500 group-hover:scale-105" />
+                  <img
+                    src={img.src}
+                    alt={img.label}
+                    className={`h-44 w-full object-cover transition duration-500 group-hover:scale-105 ${
+                      img.src.includes("hero-smooth-skin")
+                        ? "object-[center_22%]"
+                        : img.src.includes("studio-reception")
+                          ? "object-[36%_center]"
+                          : img.src.includes("laser-treatment")
+                            ? "object-[center_20%]"
+                            : ""
+                    }`}
+                  />
                   <div className="absolute inset-x-0 bottom-0 bg-[#292522]/75 px-3 py-2">
                     <p className="text-[11px] font-medium text-[#FAF7F2]">{img.label}</p>
                   </div>
@@ -782,7 +794,7 @@ export function HomeClient({ data }: { data: CatalogPayload }) {
                 <img
                   src={sp.avatar_url || "/images/hero-smooth-skin.webp"}
                   alt={sp.full_name}
-                  className="h-60 w-full object-cover"
+                  className="h-60 w-full object-cover object-[center_22%]"
                 />
                 <div className="p-6">
                   <div className="flex items-center justify-between">
