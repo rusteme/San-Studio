@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Operations } from "./Operations";
+import {WeekEditor,ServicesEditor,Receipts} from "./Editors";
 import { CalendarBoard } from "./CalendarBoard";
 import {
   BarChart3,
@@ -53,6 +54,7 @@ const OWNER_TABS: Array<{ id: AdminModule; label: string; icon: React.ComponentT
 ];
 
 export function AdminShell() {
+  const [version,bump]=useState(0);
   const [checking, setChecking] = useState(true);
   const [session, setSession] = useState<{ role: string; name: string } | null>(null);
   const [allowedModules, setAllowedModules] = useState<AdminModule[]>([]);
@@ -78,7 +80,7 @@ export function AdminShell() {
     reason: "Жеке шаруа / Личное время",
   });
   const [holidayForm, setHolidayForm] = useState({ holidayDate: "", titleKk: "", titleRu: "" });
-  const [newService, setNewService] = useState({ nameKk: "", nameRu: "", priceKzt: "7000", durationMinutes: "30", categoryId: "cat-sugaring" });
+
   const [newStaff, setNewStaff] = useState({ fullName: "", roleTitleKk: "", roleTitleRu: "", experienceYears: "3" });
   const [newExpense, setNewExpense] = useState({ title: "", amountKzt: "" });
 
@@ -167,7 +169,7 @@ export function AdminShell() {
 
   async function logout() {
     await fetch("/api/admin/auth", { method: "DELETE" });
-    setSession(null);
+    setSession(null);setResourceData({});setOverview(null);setPassword("");
   }
 
   async function postAction(payload: Record<string, unknown>, successMsg = "Сақталды / Сохранено") {
@@ -181,6 +183,7 @@ export function AdminShell() {
       notify(j.error || "Қате / Ошибка");
       return null;
     }
+    bump(v=>v+1);
     notify(successMsg);
     await loadModuleData(activeMod);
     return j;
@@ -319,9 +322,9 @@ export function AdminShell() {
           </div>
         )}
 
-        {activeMod === "calendar" && <div className="mb-6"><CalendarBoard staff={(resourceData.calendar as { staff?: Array<{id:string;full_name:string}> })?.staff || []}/></div>}
+        {activeMod === "calendar" && <div className="mb-6"><CalendarBoard revisionKey={version} staff={(resourceData.calendar as { staff?: Array<{id:string;full_name:string}> })?.staff || []}/></div>}
         {/* SMART CALENDAR CONTROLS (Interval 15/30, Buffer, Manual Block, Holidays) */}
-        {activeMod === "calendar" && (
+        {activeMod === "calendar" && session.role!=="specialist" && (
           <div className="space-y-6">
             <div className="rounded-2xl border border-[#E8D9CA] bg-white p-5">
               <h3 className="text-sm font-bold">Күнтізбе интервалы және кабинетті дайындау уақыты</h3>
@@ -417,7 +420,7 @@ export function AdminShell() {
                 </button>
 
                 <div className="mt-4 space-y-2 text-xs">
-                  {((resourceData.calendar as { blockedSlots?: Array<Record<string, unknown>> })?.blockedSlots || []).map((b) => (
+                  {((resourceData.calendar as { blockedSlots?: Array<Record<string, unknown>> })?.blockedSlots || []).filter(b=>b.reason!=="WhatsApp booking").map((b) => (
                     <div key={String(b.id)} className="flex items-center justify-between rounded-xl bg-[#FAF7F2] px-3 py-2">
                       <span>
                         {String(b.block_date)} · {String(b.start_time)}–{String(b.end_time)} ({String(b.staff_name)})
@@ -557,74 +560,7 @@ export function AdminShell() {
         )}
 
         {/* SERVICES */}
-        {activeMod === "services" && (
-          <div className="space-y-5">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                postAction({ module: "services", action: "service.upsert", ...newService });
-                setNewService({ ...newService, nameKk: "", nameRu: "" });
-              }}
-              className="grid gap-3 rounded-2xl border border-[#E8D9CA] bg-white p-4 sm:grid-cols-5"
-            >
-              <input
-                required
-                placeholder="Атауы (ҚАЗ)"
-                value={newService.nameKk}
-                onChange={(e) => setNewService({ ...newService, nameKk: e.target.value })}
-                className="rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2 text-xs"
-              />
-              <input
-                required
-                placeholder="Название (РУС)"
-                value={newService.nameRu}
-                onChange={(e) => setNewService({ ...newService, nameRu: e.target.value })}
-                className="rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2 text-xs"
-              />
-              <input
-                required
-                type="number"
-                placeholder="Бағасы ₸"
-                value={newService.priceKzt}
-                onChange={(e) => setNewService({ ...newService, priceKzt: e.target.value })}
-                className="rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2 text-xs"
-              />
-              <select
-                value={newService.categoryId}
-                onChange={(e) => setNewService({ ...newService, categoryId: e.target.value })}
-                className="rounded-xl border border-[#A99B89]/40 bg-[#FAF7F2] px-3 py-2 text-xs"
-              >
-                <option value="cat-sugaring">Шугаринг</option>
-                <option value="cat-wax">Балауыз</option>
-                <option value="cat-laser">Лазер</option>
-                <option value="cat-skincare">Тері күтімі</option>
-              </select>
-              <button type="submit" className="rounded-full bg-[#292522] px-4 py-2 text-xs font-semibold text-white">
-                + Қызмет қосу
-              </button>
-            </form>
-
-            <div className="rounded-2xl border border-[#E8D9CA] bg-white p-5 text-xs">
-              {((resourceData.services as { items?: Array<Record<string, unknown>> })?.items || []).map((s) => (
-                <div key={String(s.id)} className="flex justify-between border-b border-[#E8D9CA]/40 py-2.5">
-                  <span className="font-semibold">
-                    {String(s.name_kk)} / {String(s.name_ru)} ({String(s.duration_minutes)} мин)
-                  </span>
-                  <div className="flex items-center gap-4">
-                    <span className="tabular-nums font-bold">{formatKzt(Number(s.price_kzt))}</span>
-                    <button
-                      type="button"
-                      onClick={() => postAction({ module: "services", action: "service.delete", id: s.id })}
-                      className="text-rose-700"
-                    >
-                      Өшіру
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        {activeMod === "services" && <ServicesEditor data={resourceData.services as {staff:Record<string,unknown>[];items:Record<string,unknown>[];categories:Record<string,unknown>[]}|undefined} save={postAction}/>}
 
         {/* PRICING / PROMOTIONS / REVIEWS / FINANCE / CONTENT */}
         {activeMod === "pricing" && (
@@ -694,7 +630,8 @@ export function AdminShell() {
 
         {activeMod === "finance" && overview && (
           <div className="space-y-5">
-            <Operations mode="finance"/><strong>Барлық кезең</strong>
+            <Receipts rows={(resourceData.payments as {whatsapp?:Record<string,unknown>[]} | undefined)?.whatsapp||[]} save={postAction}/>
+            <Operations key={version} mode="finance"/><strong>Барлық кезең</strong>
             <div className="flex flex-wrap justify-between gap-3">
               <div className="flex gap-4 text-xs">
                 <span>
@@ -779,7 +716,7 @@ export function AdminShell() {
                 + Маман қосу
               </button>
             </form>
-            <div className="grid gap-4 md:grid-cols-3">
+            <div className="grid gap-4 xl:grid-cols-2">
               {((resourceData.staff as { items?: Array<Record<string, unknown>> })?.items || []).map((sp) => (
                 <div key={String(sp.id)} className="flex flex-col justify-between rounded-2xl border border-[#E8D9CA] bg-white p-4 text-xs">
                   <div>
@@ -789,6 +726,7 @@ export function AdminShell() {
                       Тәжірибе: {String(sp.experience_years)} жыл · {sp.is_active ? "Белсенді" : "Өшірілген"}
                     </p>
                   </div>
+                  {Boolean(sp.is_active)&&<WeekEditor staffId={String(sp.id)} rows={(resourceData.staff as {schedules:Record<string,unknown>[]}).schedules} save={postAction}/>}
                   {Boolean(sp.is_active) && (
                     <button
                       type="button"
@@ -875,23 +813,9 @@ export function AdminShell() {
         {activeMod === "settings" && (
           <div className="rounded-2xl border border-[#C69C88] bg-white p-5">
             <h3 className="flex items-center gap-2 text-sm font-bold">
-              <Database className="h-4 w-4 text-[#C69C88]" /> Демо деректер және Резервтік көшірме
+              <Database className="h-4 w-4 text-[#C69C88]" /> Резервтік көшірме
             </h3>
             <div className="mt-4 flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={() => postAction({ module: "settings", action: "demo.purge" }, "Демо деректер өшірілді")}
-                className="rounded-full border border-rose-400 px-4 py-2 text-xs font-semibold text-rose-700"
-              >
-                Демо деректерді өшіру (Production Mode)
-              </button>
-              <button
-                type="button"
-                onClick={() => postAction({ module: "settings", action: "demo.restore" }, "Демо деректер қалпына келтірілді")}
-                className="rounded-full border border-[#A99B89] px-4 py-2 text-xs font-semibold"
-              >
-                Демо деректерді қалпына келтіру
-              </button>
               <Operations mode="backup"/>
             </div>
           </div>

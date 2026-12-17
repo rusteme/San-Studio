@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
 
   // Revenue strictly calculated ONLY from confirmed payments
   const confirmedRevRow = db
-    .prepare("SELECT COALESCE(SUM(amount_kzt), 0) as total, COUNT(*) as cnt FROM payments WHERE is_demo=0 AND status = 'confirmed'")
+    .prepare("SELECT COALESCE(SUM(amount_kzt), 0) as total, COUNT(*) as cnt FROM (SELECT amount_kzt FROM payments WHERE is_demo=0 AND status = 'confirmed' UNION ALL SELECT amount_kzt FROM whatsapp_receipts)")
     .get() as { total: number; cnt: number };
 
   const expenseRow = db
@@ -94,7 +94,8 @@ export async function GET(req: NextRequest) {
          LEFT JOIN appointments a ON a.id = p.appointment_id
          LEFT JOIN services s ON s.id = a.primary_service_id
          LEFT JOIN staff st ON st.id = a.staff_id
-         WHERE p.is_demo=0 ORDER BY p.created_at DESC`
+         WHERE p.is_demo=0
+         UNION ALL SELECT w.block_id,w.confirmed_at,w.confirmed_at,w.amount_kzt,w.method,'confirmed','','','WhatsApp','WhatsApp',st.full_name FROM whatsapp_receipts w JOIN blocked_slots b ON b.id=w.block_id JOIN staff st ON st.id=b.staff_id ORDER BY 2 DESC`
       )
       .all() as Array<Record<string, unknown>>;
 

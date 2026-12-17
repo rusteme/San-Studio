@@ -13,7 +13,7 @@ export interface StudioDatabase {
 }
 
 export interface StudioStorage {
-  backups?: { put(key:string,data:string):Promise<unknown> };
+  backups?: { put(key:string,data:string|ArrayBuffer):Promise<unknown>; get(key:string):Promise<{arrayBuffer():Promise<ArrayBuffer>}|null> };
   db: StudioDatabase;
   transaction<T>(fn: () => T): T;
 }
@@ -567,6 +567,15 @@ export function initSchema(db: StudioDatabase): void {
     );
 
     -- Indexes
+    CREATE TABLE IF NOT EXISTS whatsapp_receipts (
+      block_id TEXT PRIMARY KEY REFERENCES blocked_slots(id) ON DELETE RESTRICT,
+      amount_kzt INTEGER NOT NULL CHECK(amount_kzt>0),
+      method TEXT NOT NULL CHECK(method IN ('cash','kaspi','card')),
+      recorded_by TEXT NOT NULL REFERENCES users(id),
+      confirmed_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_staff_week ON staff_schedules(staff_id,day_of_week,specific_date);
+    CREATE INDEX IF NOT EXISTS idx_block_day ON blocked_slots(staff_id,block_date);
     CREATE INDEX IF NOT EXISTS idx_appointments_staff_start ON appointments (staff_id, start_at);
     CREATE INDEX IF NOT EXISTS idx_appointments_customer ON appointments (customer_id, start_at DESC);
     CREATE INDEX IF NOT EXISTS idx_appointments_status ON appointments (status, start_at);

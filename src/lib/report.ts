@@ -5,6 +5,7 @@ export function report(month:string) {
   const rows=db.prepare(`SELECT day,sum(income) income,sum(cost) cost,sum(n) n FROM (
     SELECT date(coalesce(confirmed_at,created_at),'+5 hours') day,amount_kzt income,0 cost,1 n
     FROM payments WHERE status='confirmed' AND is_demo=0
+    UNION ALL SELECT date(confirmed_at,'+5 hours'),amount_kzt,0,1 FROM whatsapp_receipts
     UNION ALL SELECT expense_date,0,amount_kzt,0 FROM expenses WHERE is_demo=0
   ) WHERE substr(day,1,7)=? GROUP BY day ORDER BY day`).all(month) as {day:string;income:number;cost:number;n:number}[];
   const totals={income:0,cost:0,n:0};

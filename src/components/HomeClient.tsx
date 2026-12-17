@@ -1,5 +1,6 @@
 "use client";
 
+import {TimePicker} from "./TimePicker";
 import { useState, useRef, useEffect } from "react";
 import { ArrowRight, Plus, Check, X, MessageCircle } from "lucide-react";
 import { Locale, UI_COPY } from "@/lib/i18n";
@@ -97,6 +98,7 @@ export function HomeClient({data}: {data: CatalogPayload}) {
     if(service) select([service.id]);
   },[data.services]);
 
+  useEffect(()=>setPreference({key:"",text:""}),[selected,zones,method]);
   const products = [...data.services,...data.packages];
   const price = (s:typeof products[number]) => "package_price_kzt" in s ? s.package_price_kzt : s.promo_price_kzt ?? s.price_kzt;
   const methodLabel = {sugaring:"Шугаринг", wax:tr("Балауыз","Воск"),laser:"Лазер",skincare:tr("Күтім","Уход")}[method];
@@ -108,7 +110,13 @@ export function HomeClient({data}: {data: CatalogPayload}) {
     id:s.id,text:label(s),cost:price(s),minutes:s.duration_minutes,zone:false
   })),...parts];
   const total = formatKzt(cart.reduce((a,s)=>a+s.cost,0)-discount);
-  const duration = cart.reduce((a,s)=>a+s.minutes,0)+" мин";
+  const minutes=cart.reduce((a,s)=>a+s.minutes,0);
+  const duration=minutes+" мин";
+  const availableStaff=data.staff.filter(person=>data.services.filter(s=>selected.includes(s.id)).every(s=>{
+    try{const ids=JSON.parse(s.specialist_ids_json||"[]");return Array.isArray(ids)&&(!ids.length||ids.includes(person.id)||(person.id==="st-owner"&&ids.every(id=>["st-aliya","st-zarina","st-kamila"].includes(id)&&!data.staff.some(m=>m.id===id))))}catch{return false}
+  }));
+  const cartKey=JSON.stringify([selected,zones,method,minutes]);
+  const [preference,setPreference]=useState({key:"",text:""});
   const savings = tr("Жеңілдік","Скидка")+" −"+formatKzt(discount);
   const result = total+" · "+duration;
   function openChat(){
@@ -120,7 +128,7 @@ export function HomeClient({data}: {data: CatalogPayload}) {
       ...cart.map(s=>"• "+s.text+" — "+formatKzt(s.cost)),
       discount ? savings : "",
       tr("Барлығы ","Итого ")+result,
-      tr("Қай күні, қай уақытта бос орын бар?","В какие дни и часы можно записаться?")
+      preference.key===cartKey&&preference.text?preference.text+" · "+tr("Осы уақытты растай аласыз ба?","Подтвердите это время, пожалуйста."):tr("Қай күні, қай уақытта бос орын бар?","В какие дни и часы можно записаться?")
     ].filter(Boolean).join("\n");
     window.open("https://wa.me/"+phone+"?text="+encodeURIComponent(message),"_blank","noopener,noreferrer");
   }
@@ -204,6 +212,7 @@ export function HomeClient({data}: {data: CatalogPayload}) {
         </div>)}
         {discount>0 && <p>{savings}</p>}
         <div className={row+" my-4 flex-wrap"}><strong>{result}</strong><a className="text-sm underline" href="#services">{tr("Тағы қосу","Добавить ещё")}</a></div>
+        <TimePicker key={cartKey} staff={availableStaff} minutes={minutes} kk={kk} onPick={text=>setPreference({key:cartKey,text})}/>
         <label className="block text-sm">{tr("Аты-жөніңіз (міндетті емес)","Имя и фамилия (по желанию)")}
           <input ref={name} maxLength={80} autoComplete="off" className="my-2 block w-full rounded-xl bg-white p-3 text-base"/>
         </label>
