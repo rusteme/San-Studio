@@ -10,7 +10,8 @@ import {
   updateAppointmentStatusTransactional,
 } from "@/lib/booking-engine";
 import { getIntegrationState, sendTelegramAdminAlert } from "@/lib/integrations/service";
-import { todayAlmatyDate } from "@/lib/timezone";
+import {saveWeek,commitments,clock,dateOK} from "@/lib/schedule";
+import { todayAlmatyDate,timeToMinutes } from "@/lib/timezone";
 
 export const dynamic = "force-dynamic";
 
@@ -94,6 +95,7 @@ export async function GET(req: NextRequest) {
       });
     case "services":
       return NextResponse.json({
+        staff: db.prepare("SELECT id,full_name FROM staff WHERE is_active=1 ORDER BY full_name").all(),
         categories: db.prepare("SELECT * FROM service_categories ORDER BY sort_order ASC").all(),
         items: db.prepare("SELECT * FROM services ORDER BY created_at ASC").all(),
       });
@@ -103,6 +105,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ items: db.prepare("SELECT * FROM packages").all() });
     case "payments":
       return NextResponse.json({
+        whatsapp:db.prepare(`SELECT b.id,b.start_time,b.block_date,st.full_name,w.amount_kzt,w.method FROM blocked_slots b JOIN staff st ON st.id=b.staff_id LEFT JOIN whatsapp_receipts w ON w.block_id=b.id WHERE b.reason='WhatsApp booking' AND b.block_date<=? ORDER BY b.block_date DESC,b.start_time DESC LIMIT 250`).all(todayAlmatyDate()),
         items: db
           .prepare(
             `SELECT p.*, c.full_name as customer_name, a.booking_code
@@ -184,6 +187,7 @@ export async function POST(req: NextRequest) {
 
   if(session.role==="specialist" && (mod!=="appointments" || !db.prepare("SELECT a.id FROM appointments a JOIN staff s ON s.id=a.staff_id WHERE a.id=? AND s.user_id=? AND s.is_active=1").get(String(body.id),session.userId))) return NextResponse.json({error:"Forbidden"},{status:403});
   try {
+    if(action.startsWith("demo.")&&(globalThis.getSanStudioStorage||process.env.NODE_ENV==="production"))return NextResponse.json({error:"Production қорғалған"},{status:403});
     switch (action) {
       case "appointment.status": {
         updateAppointmentStatusTransactional({
@@ -209,7 +213,14 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true, ...res });
       }
 
+      case "staff.schedule": {
+        saveWeek(String(body.staffId),body.week);
+        writeAuditLog({actorId:session.userId,actorRole:session.role,action,entityType:"staff",entityId:body.staffId});
+        return NextResponse.json({ok:true});
+      }
       case "calendar.block_slot": {
+        if(!dateOK(body.blockDate)||!clock(body.startTime)||!clock(body.endTime)||body.endTime<=body.startTime||body.blockDate<todayAlmatyDate()||typeof body.staffId!=="string"||sanitizeText(String(body.reason||""))==="WhatsApp booking")throw new BookingError("Уақыт қате",400,"INVALID_RANGE");
+        if(commitments(body.staffId,body.blockDate).some(b=>b.start<body.endTime&&timeToMinutes(b.finish)+b.buffer>timeToMinutes(body.startTime))||db.prepare("SELECT id FROM blocked_slots WHERE staff_id=? AND block_date=? AND start_time<? AND end_time>?").get(body.staffId,body.blockDate,body.endTime,body.startTime))throw new BookingError("Бұл аралықта жазылу бар",409,"CONFLICT");
         const id = newId();
         db.prepare(
           `INSERT INTO blocked_slots (id, staff_id, block_date, start_time, end_time, block_type, reason)
@@ -233,6 +244,8 @@ export async function POST(req: NextRequest) {
       }
 
       case "calendar.add_holiday": {
+        if(!dateOK(body.holidayDate)||body.holidayDate<todayAlmatyDate())throw new BookingError("Күн қате",400,"INVALID_DATE");
+        if(commitments(null,body.holidayDate).length)throw new BookingError("Бұл күні жазылу бар",409,"CONFLICT");
         const id = newId();
         db.prepare(
           `INSERT OR REPLACE INTO holidays (id, holiday_date, title_kk, title_ru, is_active)
@@ -261,6 +274,17 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true });
       }
 
+      case "payment.whatsapp": {
+        const {id,amountKzt,method}=body;
+        if(typeof id!=="string"||!Number.isSafeInteger(amountKzt)||amountKzt<=0||amountKzt>100000000||!["kaspi","card","cash"].includes(method))throw new BookingError("Сома немесе төлем түрі қате",400,"INVALID_PAYMENT");
+        runInTransaction(tx=>{
+         const block=tx.prepare("SELECT id FROM blocked_slots WHERE id=? AND reason='WhatsApp booking' AND block_date<=?").get(id,todayAlmatyDate());
+         if(!block||tx.prepare("SELECT block_id FROM whatsapp_receipts WHERE block_id=?").get(id))throw new BookingError("Жазылу жоқ немесе төлем бұрын тіркелген",409,"DUPLICATE");
+         tx.prepare("INSERT INTO whatsapp_receipts(block_id,amount_kzt,method,recorded_by) VALUES (?,?,?,?)").run(id,amountKzt,method,session.userId);
+         writeAuditLog({actorId:session.userId,actorRole:session.role,action,entityType:"blocked_slot",entityId:id,diff:{amountKzt,method}});
+        });
+        return NextResponse.json({ok:true},{status:201});
+      }
       case "payment.record": {
         const apt = db
           .prepare("SELECT id, customer_id, total_kzt, booking_code FROM appointments WHERE id = ? AND is_demo=0 AND status NOT IN ('cancelled','no_show')")
@@ -318,6 +342,11 @@ export async function POST(req: NextRequest) {
       }
 
       case "service.upsert": {
+        if(body.staffIds!==undefined&&(!Array.isArray(body.staffIds)||body.staffIds.some((x:unknown)=>typeof x!=="string"||!db.prepare("SELECT id FROM staff WHERE id=? AND is_active=1").get(x))))throw new BookingError("Маман қате",400,"INVALID_STAFF");
+        const price=Number(body.priceKzt),promo=body.promoPriceKzt==null?null:Number(body.promoPriceKzt),duration=Number(body.durationMinutes);
+        if(!Number.isSafeInteger(price)||price<0||body.priceKzt==null||body.priceKzt===""||(promo!==null&&(!Number.isSafeInteger(promo)||promo<0||promo>price))||!Number.isInteger(duration)||duration<1||duration>720||![body.nameKk,body.nameRu].every(v=>typeof v==="string"&&sanitizeText(v).length>0&&v.length<=160)||typeof body.categoryId!=="string"||!db.prepare("SELECT id FROM service_categories WHERE id=?").get(body.categoryId))throw new BookingError("Атауын, бағасын және ұзақтығын тексеріңіз",400,"INVALID_SERVICE");
+        if(body.id&&!db.prepare("SELECT id FROM services WHERE id=?").get(String(body.id)))throw new BookingError("Қызмет табылмады",404,"MISSING_SERVICE");
+        if(body.imageUrl!=null&&(typeof body.imageUrl!=="string"||!/^\/api\/media\?id=[a-f0-9-]{36}$/.test(body.imageUrl)))throw new BookingError("Сурет қате",400,"INVALID_IMAGE");
         const id = body.id ? String(body.id) : newId();
         const slug = String(body.slug || `service-${Date.now()}`).toLowerCase().replace(/[^a-z0-9-]/g, "-");
         if (body.id) {
@@ -333,7 +362,7 @@ export async function POST(req: NextRequest) {
             sanitizeText(body.descriptionKk || ""),
             sanitizeText(body.descriptionRu || ""),
             Number(body.priceKzt),
-            body.promoPriceKzt ? Number(body.promoPriceKzt) : null,
+            promo,
             Number(body.durationMinutes || 30),
             body.isActive ? 1 : 0,
             id
@@ -352,13 +381,16 @@ export async function POST(req: NextRequest) {
             sanitizeText(body.nameRu),
             sanitizeText(body.descriptionKk || ""),
             sanitizeText(body.descriptionRu || ""),
-            body.imageUrl || "/images/sugaring-treatment.webp",
+            body.imageUrl || "/studio/studio.webp",
             Number(body.priceKzt),
-            body.promoPriceKzt ? Number(body.promoPriceKzt) : null,
+            promo,
             Number(body.durationMinutes || 30),
             body.isActive !== false ? 1 : 0
           );
         }
+        if(body.staffIds!==undefined)db.prepare("UPDATE services SET specialist_ids_json=? WHERE id=?").run(JSON.stringify(body.staffIds),id);
+        if(body.id&&body.imageUrl!==undefined)db.prepare("UPDATE services SET image_url=? WHERE id=?").run(body.imageUrl||"/studio/studio.webp",id);
+        writeAuditLog({actorRole:session.role,actorId:session.userId,action,entityType:"service",entityId:id});
         return NextResponse.json({ ok: true, id });
       }
 
@@ -384,6 +416,7 @@ export async function POST(req: NextRequest) {
       }
 
       case "staff.upsert": {
+        if(body.id&&!body.isActive&&commitments(String(body.id)).length)throw new BookingError("Маманның алдағы жазылуларын ауыстырыңыз",409,"CONFLICT");
         const branch = db.prepare("SELECT id FROM branches LIMIT 1").get() as { id: string } | undefined;
         if (!branch) return NextResponse.json({ error: "Branch missing" }, { status: 400 });
         const id = body.id ? String(body.id) : newId();
@@ -524,6 +557,7 @@ export async function POST(req: NextRequest) {
       }
 
       case "staff.deactivate": {
+        if(commitments(String(body.id)).length)throw new BookingError("Маманның алдағы жазылуларын ауыстырыңыз",409,"CONFLICT");
         db.prepare("UPDATE staff SET is_active = 0 WHERE id = ?").run(String(body.id));
         return NextResponse.json({ ok: true });
       }

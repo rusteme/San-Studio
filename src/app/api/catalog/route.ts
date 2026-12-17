@@ -13,14 +13,14 @@ export async function GET() {
   const categories = db.prepare("SELECT * FROM service_categories WHERE is_active = 1 ORDER BY sort_order ASC").all();
   const services = db.prepare("SELECT * FROM services WHERE is_active = 1 ORDER BY created_at ASC").all();
   const bodyZones = db.prepare("SELECT * FROM body_zones WHERE is_active = 1 ORDER BY sort_order ASC").all();
-  const staff = db.prepare("SELECT * FROM staff WHERE is_active = 1 ORDER BY full_name ASC").all();
+  const staff = db.prepare("SELECT id,full_name,role_title_kk,role_title_ru,bio_kk,bio_ru,experience_years,avatar_url,branch_id,specializations_json FROM staff WHERE is_active = 1 ORDER BY full_name ASC").all();
   const packages = db.prepare("SELECT * FROM packages WHERE is_active = 1").all();
   const promotions = db.prepare("SELECT * FROM promotions WHERE is_active = 1").all();
   const reviews = db
     .prepare("SELECT id, service_id, author_name, rating, comment, admin_reply, created_at FROM reviews WHERE status = 'approved' ORDER BY created_at DESC LIMIT 20")
     .all();
 
-  const contentRows = db.prepare("SELECT key, value_kk, value_ru FROM site_content").all() as Array<{
+  const contentRows = db.prepare("SELECT key, value_kk, value_ru FROM site_content WHERE key IN ('contact_whatsapp','studio_name','hero_eyebrow','hero_title','contact_address','working_hours','contact_instagram_url','contact_2gis_url','studio_tagline')").all() as Array<{
     key: string;
     value_kk: string;
     value_ru: string;

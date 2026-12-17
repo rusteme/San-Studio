@@ -53,7 +53,7 @@ test("Encrypted snapshot restores to new SQLite only, tampering fails",async()=>
  writeFileSync(file,JSON.stringify(box));
  const result=restore("valid.db");
  assert.equal(result.status,0,result.stderr);
- assert.match(result.stdout,/Restored 35 tables/);
+ assert.match(result.stdout,/Restored 36 tables/);
  assert.notEqual(restore("valid.db").status,0);
  box.tag=Buffer.alloc(16).toString("base64");
  writeFileSync(file,JSON.stringify(box));

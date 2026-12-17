@@ -19,6 +19,7 @@ try {
   const names=db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all();
   for(const {name} of names) {
     const t=String(name);
+    if(t==="whatsapp_receipts"&&tables[t]===undefined)continue; // Original 35-table snapshots
     if(!Array.isArray(tables[t])) throw Error("Missing "+t);
     const cols=db.prepare("PRAGMA table_info("+t+")").all().map(c=>String(c.name));
     const insert=db.prepare("INSERT INTO "+t+" ("+cols.join(",")+") VALUES ("+cols.map(()=>"?").join(",")+")");

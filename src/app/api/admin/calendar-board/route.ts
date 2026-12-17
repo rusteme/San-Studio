@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ensureBootstrapped } from "@/lib/db/seed";
 import { getDb, newId, runInTransaction } from "@/lib/db";
 import { canReadModule, canWriteModule, getAdminSessionFromRequest } from "@/lib/rbac";
+import {writeAuditLog} from "@/lib/audit";
 import { getSmartDayCalendar } from "@/lib/booking-engine";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
   const staffId = q.get("staffId") || "";
   const month = q.get("month") || "";
   const duration = Number(q.get("duration") || 30);
-  if (!validDate(month+"-01") || !Number.isInteger(duration) || duration<15 || duration>240) return reply({error:"Күн немесе ұзақтық қате"},400);
+  if (!validDate(month+"-01") || !Number.isInteger(duration) || duration<1 || duration>720) return reply({error:"Күн немесе ұзақтық қате"},400);
   const db = getDb();
   if (!db.prepare("SELECT id FROM staff WHERE id = ? AND is_active = 1").get(staffId)) return reply({error:"Маман табылмады"},404);
   if (!authorized(staffId, session)) return reply({error:"Рұқсат жоқ"},403);
@@ -58,16 +59,20 @@ export async function POST(req: NextRequest) {
   if(!authorized(staffId,session)) return reply({error:"Рұқсат жоқ"},403);
   if (body.action==="cancel") {
     if(typeof body.id!=="string") return reply({error:"ID қате"},400);
+    if(getDb().prepare("SELECT block_id FROM whatsapp_receipts WHERE block_id=?").get(body.id))return reply({error:"Төлемі тіркелген жазылуды босатуға болмайды"},409);
     const removed=runInTransaction(tx=>tx.prepare("DELETE FROM blocked_slots WHERE id=? AND staff_id=? AND block_date=? AND reason='WhatsApp booking' AND block_type='manual_block' RETURNING id").get(body.id,staffId,date));
+    if(removed)writeAuditLog({actorId:session.userId,actorRole:session.role,action:"whatsapp.cancel",entityType:"blocked_slot",entityId:body.id});
     return removed ? reply({ok:true}) : reply({error:"Жазылу табылмады"},404);
   }
-  if (body.action!=="reserve" || typeof staffId!=="string" || typeof date!=="string" || typeof startTime!=="string" || !validDate(date) || !validTime(startTime) || !Number.isInteger(duration) || duration<15 || duration>240) return reply({error:"Деректер қате"},400);
+  if (body.action!=="reserve" || typeof staffId!=="string" || typeof date!=="string" || typeof startTime!=="string" || !validDate(date) || !validTime(startTime) || !Number.isInteger(duration) || duration<1 || duration>720) return reply({error:"Деректер қате"},400);
   const result=runInTransaction(tx=>{
     const cal=getSmartDayCalendar({staffId,date,durationMinutes:duration});
     if (!cal.freeSlots.some(s=>s.time===startTime)) return false;
     const end=minutes(startTime)+duration+cal.prepBufferMinutes;
     if(end>=1440) return false;
-    tx.prepare("INSERT INTO blocked_slots (id,staff_id,block_date,start_time,end_time,block_type,reason) VALUES (?,?,?,?,?,'manual_block','WhatsApp booking')").run(newId(),staffId,date,startTime,time(end));
+    const blockId=newId();
+    tx.prepare("INSERT INTO blocked_slots (id,staff_id,block_date,start_time,end_time,block_type,reason) VALUES (?,?,?,?,?,'manual_block','WhatsApp booking')").run(blockId,staffId,date,startTime,time(end));
+    writeAuditLog({actorId:session.userId,actorRole:session.role,action:"whatsapp.reserve",entityType:"blocked_slot",entityId:blockId});
     return true;
   });
   return result ? reply({ok:true},201) : reply({error:"Бұл уақыт бос емес. Басқа уақытты таңдаңыз."},409);

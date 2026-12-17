@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { todayAlmatyDate } from "@/lib/timezone";
 type Staff={id:string;full_name:string};
 type Board={days:{date:string;status:string;free:number;busy:number}[];calendar:{allSlots:{time:string;endTime:string;status:string}[]};blocks:{id:string;start_time:string;end_time:string}[]};
-export function CalendarBoard({staff}:{staff:Staff[]}) {
+export function CalendarBoard({staff,revisionKey=0}:{staff:Staff[];revisionKey?:number}) {
  const [view,setView]=useState("month");
  const [id,setId]=useState("");
  const [date,setDate]=useState(todayAlmatyDate);
@@ -15,7 +15,7 @@ export function CalendarBoard({staff}:{staff:Staff[]}) {
  const [selected,setSelected]=useState("");
  const staffId=id||staff[0]?.id||"";
  useEffect(()=>{
-  if(!staffId||!date)return;
+  if(!staffId||!date||duration<1||duration>720||!Number.isInteger(duration)){setBoard(null);setSelected("");return;}
   const controller=new AbortController();
   setBoard(null);setSelected("");setError("");
   const q=new URLSearchParams({staffId,view,month:date.slice(0,7),date,duration:String(duration)});
@@ -23,7 +23,7 @@ export function CalendarBoard({staff}:{staff:Staff[]}) {
    const j=await r.json();if(!r.ok)throw new Error(j.error||"Қате");if(!controller.signal.aborted)setBoard(j);
   }).catch(e=>{if(!controller.signal.aborted)setError(String(e.message));});
   return ()=>controller.abort();
- },[staffId,date,duration,revision,view]);
+ },[staffId,date,duration,revision,view,revisionKey]);
  async function save(action:string,blockId?:string){
   setSaving(true);setError("");
   try{
@@ -45,11 +45,11 @@ export function CalendarBoard({staff}:{staff:Staff[]}) {
   <div className="flex flex-wrap gap-3 text-sm">
    <label>Маман <select className="border rounded p-2" value={staffId} onChange={e=>setId(e.target.value)}>{staff.map(s=><option key={s.id} value={s.id}>{s.full_name}</option>)}</select></label>
    <label>Күн <input className="border rounded p-2" type="date" value={date} onChange={e=>{if(e.target.value)setDate(e.target.value);}}/></label>
-   <label>Ұзақтығы <select className="border rounded p-2" value={duration} onChange={e=>setDuration(Number(e.target.value))}>{Array.from({length:16},(_,i)=>(i+1)*15).map(n=><option key={n} value={n}>{n} мин</option>)}</select></label>
+   <label>Ұзақтығы, мин <input className="w-24 border rounded p-2" type="number" min="1" max="720" value={duration||""} onChange={e=>setDuration(Number(e.target.value))}/></label>
    <button className="border rounded px-3" onClick={()=>setRevision(v=>v+1)}>Жаңарту</button>
   </div>
   {error&&<p role="alert" className="text-rose-700">{error}</p>}
-  {!staffId?<p>Маман қосыңыз.</p>:!board?(error?null:<p>Кесте жүктелуде…</p>):<>
+  {!staffId?<p>Маман қосыңыз.</p>:!Number.isInteger(duration)||duration<1||duration>720?<p>1–720 минут енгізіңіз</p>:!board?(error?null:<p>Кесте жүктелуде…</p>):<>
   {view!=="day"&&<div className="grid grid-cols-7 gap-1 text-[10px] sm:text-xs">
    {["Дс","Сс","Ср","Бс","Жм","Сб","Жс"].map(d=><span key={d} className="text-center font-semibold">{d}</span>)}
    {Array.from({length:view==="week"?0:offset},(_,i)=><span key={"blank"+i}/>)}

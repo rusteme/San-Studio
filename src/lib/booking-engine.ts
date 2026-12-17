@@ -246,11 +246,11 @@ export function getSmartDayCalendar(params: {
 
     let status: SlotStatus = "free";
 
-    if (serviceEndMin > constraints.workEndMin) {
+    if (occupiedEndMin > constraints.workEndMin) {
       status = "ended";
     } else if (startMs < nowMs + 15 * 60 * 1000) {
       status = "past";
-    } else if (constraints.breaks.some((b) => startMin < b.endMin && serviceEndMin > b.startMin)) {
+    } else if (constraints.breaks.some((b) => startMin < b.endMin && occupiedEndMin > b.startMin)) {
       status = "break";
     } else if (constraints.manualBlocks.some((m) => startMin < m.endMin && occupiedEndMin > m.startMin)) {
       status = "busy";
@@ -737,7 +737,7 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
 
     const startAt = almatyLocalToUtcIso(input.date, input.time);
     const startMs = new Date(startAt).getTime();
-    if (startMs < Date.now() + 5 * 60 * 1000) {
+    if (startMs < Date.now() + 15 * 60 * 1000) {
       throw new BookingError("Өтіп кеткен уақытқа жазылу мүмкін емес / Нельзя записаться на прошедшее время", 400, "PAST_SLOT");
     }
     const endMs = startMs + totalDuration * 60 * 1000;
@@ -752,16 +752,17 @@ export function createBookingTransactional(input: CreateBookingInput): BookingRe
     const startMin = timeToMinutes(input.time);
     const endMin = startMin + totalDuration;
     const occupiedEndMin = endMin + constraints.prepBufferMinutes;
-    if (startMin < constraints.workStartMin || endMin > constraints.workEndMin) {
+    if (startMin < constraints.workStartMin || occupiedEndMin > constraints.workEndMin) {
       throw new BookingError("Таңдалған уақыт жұмыс кестесінен тыс / Время вне рабочего графика", 409, "OUTSIDE_SCHEDULE");
     }
-    if (constraints.breaks.some((b) => startMin < b.endMin && endMin > b.startMin)) {
+    if (constraints.breaks.some((b) => startMin < b.endMin && occupiedEndMin > b.startMin)) {
       throw new BookingError("Таңдалған уақыт маман үзілісіне сәйкес келеді / Пересечение с перерывом", 409, "STAFF_BREAK");
     }
     if (constraints.manualBlocks.some((m) => startMin < m.endMin && occupiedEndMin > m.startMin)) {
       throw new BookingError("Бұл уақыт студиямен жабылған / Время заблокировано студией", 409, "SLOT_BLOCKED");
     }
 
+    if(constraints.busy.some(b=>startMs<b.endMs&&endMs+constraints.prepBufferMinutes*60000>b.startMs))throw new BookingError("Уақыт бос емес",409,"DOUBLE_BOOKING_CONFLICT");
     const occupiedEndIso = new Date(endMs + constraints.prepBufferMinutes * 60 * 1000).toISOString();
     const conflict = db
       .prepare(
@@ -926,26 +927,8 @@ export function rescheduleAppointmentTransactional(params: {
     const startAt = almatyLocalToUtcIso(params.date, params.time);
     const endAt = new Date(new Date(startAt).getTime() + durationMin * 60000).toISOString();
 
-    const constraints = getStaffDayConstraints(apt.staff_id, params.date, apt.id);
-    if (!constraints.isWorking) throw new BookingError("Бұл күні маман демалыста", 409, "STAFF_DAY_OFF");
-
-    const startMin = timeToMinutes(params.time);
-    const endMin = startMin + durationMin;
-    if (startMin < constraints.workStartMin || endMin > constraints.workEndMin) {
-      throw new BookingError("Уақыт кестеден тыс", 409, "OUTSIDE_SCHEDULE");
-    }
-    if (constraints.breaks.some((b) => startMin < b.endMin && endMin > b.startMin)) {
-      throw new BookingError("Үзіліс уақыты", 409, "STAFF_BREAK");
-    }
-
-    const conflict = db
-      .prepare(
-        `SELECT id FROM appointments
-         WHERE staff_id = ? AND id != ? AND status IN ('pending', 'confirmed', 'rescheduled')
-           AND start_at < ? AND end_at > ? LIMIT 1`
-      )
-      .get(apt.staff_id, apt.id, endAt, startAt) as { id: string } | undefined;
-    if (conflict) throw new BookingError("Таңдалған уақыт бос емес", 409, "DOUBLE_BOOKING_CONFLICT");
+    const cal=getSmartDayCalendar({staffId:apt.staff_id,date:params.date,durationMinutes:durationMin,excludeAppointmentId:apt.id});
+    if(!cal.freeSlots.some(slot=>slot.time===params.time))throw new BookingError("Бұл уақыт бос емес",409,"DOUBLE_BOOKING_CONFLICT");
 
     db.prepare(`UPDATE appointments SET start_at = ?, end_at = ?, status = 'rescheduled', updated_at = datetime('now') WHERE id = ?`).run(
       startAt,
@@ -983,6 +966,7 @@ export function updateAppointmentStatusTransactional(params: {
       throw new BookingError("Рұқсат жоқ", 403, "FORBIDDEN");
     }
 
+    if(["cancelled","no_show","completed"].includes(apt.status)&&params.status!==apt.status)throw new BookingError("Жабылған жазылуды қайта ашу мүмкін емес",409,"CLOSED");
     db.prepare("UPDATE appointments SET status = ?, updated_at = datetime('now') WHERE id = ?").run(params.status, apt.id);
 
     if (params.status === "completed") {
