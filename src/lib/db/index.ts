@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 
 export interface BatchStatement {
   sql: string;
@@ -104,7 +106,9 @@ export async function getDb(): Promise<AsyncDb> {
   // 1. Prefer Cloudflare Workers D1 binding when running on workerd / vinext
   try {
     const cfModName = "cloudflare:workers";
-    const cf = (await import(/* @vite-ignore */ cfModName)) as { env?: { DB?: D1DatabaseLike } };
+    const cf = (await import(/* webpackIgnore: true */ /* @vite-ignore */ cfModName)) as {
+      env?: { DB?: D1DatabaseLike };
+    };
     if (cf?.env?.DB) {
       const d1Db = wrapD1(cf.env.DB);
       if (!globalForDb.__sanSchemaReady) {
@@ -118,14 +122,17 @@ export async function getDb(): Promise<AsyncDb> {
   }
 
   // 2. Local Node.js fallback (node:sqlite) for CLI tests and next dev/start
-  const pathModName = "node:path";
-  const fsModName = "node:fs";
-  const sqliteModName = "node:sqlite";
-  const path = await import(/* @vite-ignore */ pathModName);
-  const fs = await import(/* @vite-ignore */ fsModName);
-  const { DatabaseSync } = (await import(/* @vite-ignore */ sqliteModName)) as {
-    DatabaseSync: new (path: string) => NodeSqliteDbLike;
-  };
+  const sqliteBuiltin = (process as unknown as {
+    getBuiltinModule?: (id: string) => { DatabaseSync: new (dbPath: string) => NodeSqliteDbLike };
+  }).getBuiltinModule?.("node:sqlite");
+
+  let DatabaseSync = sqliteBuiltin?.DatabaseSync;
+  if (!DatabaseSync) {
+    const sqliteModName = "node:sqlite";
+    DatabaseSync = ((await import(/* webpackIgnore: true */ /* @vite-ignore */ sqliteModName)) as {
+      DatabaseSync: new (dbPath: string) => NodeSqliteDbLike;
+    }).DatabaseSync;
+  }
 
   const configured = process.env.SQLITE_DB_PATH || "./data/studio.db";
   const dbPath = path.isAbsolute(configured) ? configured : path.join(process.cwd(), configured);
